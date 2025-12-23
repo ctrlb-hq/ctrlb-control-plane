@@ -14,32 +14,56 @@ import (
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/models"
 )
 
-// CompileGraphToJSON preserves directed processing order. Each signal follows a
-// linear processor chain, with receiver fan-in and exporter fan-out supported.
+// AgentType represents the type of agent (otel or fluent-bit)
+type AgentType string
+
+const (
+	AgentTypeOTEL      AgentType = "otel"
+	AgentTypeFluentBit AgentType = "fluent-bit"
+)
+
+// CompileGraph compiles a pipeline graph to the appropriate configuration format based on agent type
+func CompileGraph(graph models.PipelineGraph, agentType AgentType) (*map[string]any, error) {
+	switch agentType {
+	case AgentTypeOTEL:
+		return CompileGraphToJSON(graph)
+	case AgentTypeFluentBit:
+		return CompileGraphToFluentBit(graph)
+	default:
+		return nil, fmt.Errorf("unsupported agent type: %s", agentType)
+	}
+}
+
+// CompileGraphToJSON compiles a pipeline graph to OTEL JSON format
 func CompileGraphToJSON(graph models.PipelineGraph) (*map[string]any, error) {
-	receivers, processors, exporters, pipelines, err := buildPipelines(graph)
+	utils.Logger.Info("Starting OTEL pipeline graph compilation")
+
+	// Get connected components using common logic
+	connectedComponents, err := analyzeGraphStructure(graph, "OTEL")
 	if err != nil {
+		utils.Logger.Error(fmt.Sprintf("Failed to analyze graph structure: %v", err))
 		return nil, err
 	}
-	service := map[string]any{"pipelines": pipelines, "telemetry": constants.TelemetryService}
-	config := map[string]any{"receivers": receivers, "processors": processors, "exporters": exporters, "service": service}
-	extensions := map[string]any{}
-	for _, node := range graph.Nodes {
-		if node.ComponentRole != "receiver" || componentType(node.ComponentName, node.ComponentRole) != "file_log" {
-			continue
-		}
-		storage, exists := node.Config["storage"]
-		if !exists {
-			continue
-		}
-		name, ok := storage.(string)
-		if ok && name == "" {
-			continue
-		}
-		if !ok || (name != "file_storage" && !strings.HasPrefix(name, "file_storage/")) {
-			return nil, fmt.Errorf("file log storage must reference file_storage or a named file_storage instance")
-		}
-		extensions[name] = map[string]any{"directory": "${env:STATE_DIR}/offsets", "create_directory": true}
+
+	// Build OTEL-specific configuration
+	receivers, processors, exporters, pipelines, err := buildOTELConfig(connectedComponents)
+	if err != nil {
+		utils.Logger.Error(fmt.Sprintf("Failed to build OTEL pipelines: %v", err))
+		return nil, err
+	}
+
+	utils.Logger.Info(fmt.Sprintf("Successfully compiled OTEL pipeline graph: receivers=%d processors=%d exporters=%d pipelines=%d",
+		len(receivers), len(processors), len(exporters), len(pipelines)))
+
+	// Construct the final OTEL config map
+	finalConfig := map[string]any{
+		"receivers":  receivers,
+		"processors": processors,
+		"exporters":  exporters,
+		"service": map[string]any{
+			"pipelines": pipelines,
+			"telemetry": constants.TelemetryService,
+		},
 	}
 	if len(extensions) > 0 {
 		names := make([]string, 0, len(extensions))
@@ -52,15 +76,275 @@ func CompileGraphToJSON(graph models.PipelineGraph) (*map[string]any, error) {
 	return &config, nil
 }
 
-// Schema names carry a final role suffix. Internal underscores belong to the
-// component type; old schema spellings remain compatible with existing graphs.
-func componentType(name, role string) string {
-	name = strings.TrimSuffix(name, "_"+role)
-	aliases := map[string]string{
-		"filelog": "file_log", "hostmetrics": "host_metrics", "kubeletstats": "kubelet_stats",
-		"k8sattributes": "k8s_attributes", "memorylimiter": "memory_limiter",
-		"probabilisticsampler": "probabilistic_sampler", "tailsampling": "tail_sampling",
-		"otlp_grpc": "otlp", "otlphttp": "otlp_http",
+// CompileGraphToFluentBit compiles a pipeline graph to Fluent Bit YAML format
+func CompileGraphToFluentBit(graph models.PipelineGraph) (*map[string]any, error) {
+	utils.Logger.Info("Starting Fluent Bit pipeline graph compilation")
+
+	// Get connected components using common logic
+	connectedComponents, err := analyzeGraphStructure(graph, "Fluent Bit")
+	if err != nil {
+		utils.Logger.Error(fmt.Sprintf("Failed to analyze graph structure: %v", err))
+		return nil, err
+	}
+
+	// Build Fluent Bit-specific configuration
+	inputs, filters, outputs, err := buildFluentBitConfig(connectedComponents)
+	if err != nil {
+		utils.Logger.Error(fmt.Sprintf("Failed to build Fluent Bit pipeline: %v", err))
+		return nil, err
+	}
+
+	utils.Logger.Info(fmt.Sprintf("Successfully compiled Fluent Bit pipeline: inputs=%d filters=%d outputs=%d",
+		len(inputs), len(filters), len(outputs)))
+
+	// Construct the final Fluent Bit config
+	finalConfig := map[string]any{
+		"service": map[string]any{
+			"flush":       1,
+			"log_level":   "info",
+			"http_server": "on",
+			"http_listen": "0.0.0.0",
+			"http_port":   2020,
+			"hot_reload":  "on",
+		},
+		"pipeline": map[string]any{
+			"inputs":  inputs,
+			"filters": filters,
+			"outputs": outputs,
+		},
+	}
+
+	return &finalConfig, nil
+}
+
+// analyzeGraphStructure performs common graph analysis: validates structure and finds connected components
+func analyzeGraphStructure(graph models.PipelineGraph, agentTypeName string) ([][]models.PipelineNodes, error) {
+	if len(graph.Nodes) == 0 {
+		return nil, fmt.Errorf("empty pipeline graph")
+	}
+
+	utils.Logger.Info(fmt.Sprintf("Building %s pipeline from graph: nodes=%d edges=%d",
+		agentTypeName, len(graph.Nodes), len(graph.Edges)))
+
+	// Index nodes by ID for quick lookup
+	nodesByID := make(map[string]models.PipelineNodes)
+	for _, node := range graph.Nodes {
+		nodesByID[strconv.Itoa(node.ComponentID)] = node
+	}
+
+	// Build the adjacency list for graph traversal and validate edges
+	adjacencyList := make(map[string][]string)
+	for _, edge := range graph.Edges {
+		if _, exists := nodesByID[edge.Source]; !exists {
+			return nil, fmt.Errorf("edge references non-existent source node: %s", edge.Source)
+		}
+		if _, exists := nodesByID[edge.Target]; !exists {
+			return nil, fmt.Errorf("edge references non-existent target node: %s", edge.Target)
+		}
+		adjacencyList[edge.Source] = append(adjacencyList[edge.Source], edge.Target)
+		adjacencyList[edge.Target] = append(adjacencyList[edge.Target], edge.Source)
+	}
+
+	// Find connected components using BFS (Breadth-First Search)
+	visitedNodes := make(map[string]bool)
+	var connectedComponents [][]models.PipelineNodes
+
+	for nodeID := range nodesByID {
+		if visitedNodes[nodeID] {
+			continue
+		}
+
+		utils.Logger.Debug(fmt.Sprintf("Processing new %s component: startNodeId=%s", agentTypeName, nodeID))
+		nodeQueue := []string{nodeID}
+		var currentComponent []models.PipelineNodes
+		visitedNodes[nodeID] = true
+
+		// BFS traversal to find all nodes in this connected component
+		for len(nodeQueue) > 0 {
+			currentNodeID := nodeQueue[0]
+			nodeQueue = nodeQueue[1:]
+
+			node, exists := nodesByID[currentNodeID]
+			if !exists {
+				return nil, fmt.Errorf("invalid node reference: %s", currentNodeID)
+			}
+			currentComponent = append(currentComponent, node)
+
+			// Add unvisited neighbors to the queue
+			for _, neighborID := range adjacencyList[currentNodeID] {
+				if !visitedNodes[neighborID] {
+					visitedNodes[neighborID] = true
+					nodeQueue = append(nodeQueue, neighborID)
+				}
+			}
+		}
+		connectedComponents = append(connectedComponents, currentComponent)
+	}
+
+	return connectedComponents, nil
+}
+
+// buildOTELConfig builds OTEL-specific configuration from connected components
+func buildOTELConfig(connectedComponents [][]models.PipelineNodes) (map[string]any, map[string]any, map[string]any, Pipelines, error) {
+	receiversConfig := make(map[string]any)
+	processorsConfig := make(map[string]any)
+	exportersConfig := make(map[string]any)
+	pipelines := make(Pipelines)
+	pipelineCounter := 1
+
+	// Process each connected component to build OTEL pipelines
+	for _, componentNodes := range connectedComponents {
+		utils.Logger.Debug(fmt.Sprintf("Building OTEL pipeline configuration: componentNodeCount=%d", len(componentNodes)))
+
+		// Compute common supported signals for all nodes in this component
+		var commonSupportedSignals []string
+		if len(componentNodes) > 0 {
+			commonSupportedSignals = componentNodes[0].SupportedSignals
+			for _, node := range componentNodes[1:] {
+				commonSupportedSignals = intersectSupportedSignals(commonSupportedSignals, node.SupportedSignals)
+			}
+		}
+
+		// Build role-specific alias lists and configs
+		var receiverAliases, processorAliases, exporterAliases []string
+		for _, node := range componentNodes {
+			// Use meaningful alias formatting
+			alias := fmt.Sprintf("%s/%s_%s", utils.TrimAfterUnderscore(node.ComponentName), utils.ToCamelCase(node.Name), utils.HashFromConfig(node.Config))
+			switch node.ComponentRole {
+			case "receiver":
+				receiverAliases = append(receiverAliases, alias)
+				receiversConfig[alias] = node.Config
+			case "processor":
+				processorAliases = append(processorAliases, alias)
+				processorsConfig[alias] = node.Config
+			case "exporter":
+				exporterAliases = append(exporterAliases, alias)
+				exportersConfig[alias] = node.Config
+			default:
+				return nil, nil, nil, nil, fmt.Errorf("unknown component role: %s", node.ComponentRole)
+			}
+		}
+
+		// Create separate pipeline per supported signal
+		if len(commonSupportedSignals) > 0 {
+			for _, signal := range commonSupportedSignals {
+				pipelineName := fmt.Sprintf("%s/pipeline_%d", signal, pipelineCounter)
+				pipelines[pipelineName] = Pipeline{
+					Receivers:  receiverAliases,
+					Processors: processorAliases,
+					Exporters:  exporterAliases,
+				}
+				pipelineCounter++
+			}
+		} else {
+			return nil, nil, nil, nil, fmt.Errorf("no supported signals found for component: %s", componentNodes[0].Name)
+		}
+	}
+
+	utils.Logger.Info(fmt.Sprintf("Successfully built OTEL pipeline configurations: receivers=%d processors=%d exporters=%d",
+		len(receiversConfig), len(processorsConfig), len(exportersConfig)))
+
+	return receiversConfig, processorsConfig, exportersConfig, pipelines, nil
+}
+
+// buildFluentBitConfig builds Fluent Bit-specific configuration from connected components
+func buildFluentBitConfig(connectedComponents [][]models.PipelineNodes) ([]any, []any, []any, error) {
+	var inputs []any
+	var filters []any
+	var outputs []any
+
+	// Process each connected component to build Fluent Bit pipeline
+	for componentIdx, componentNodes := range connectedComponents {
+		utils.Logger.Debug(fmt.Sprintf("Building Fluent Bit pipeline configuration: component=%d nodeCount=%d",
+			componentIdx, len(componentNodes)))
+
+		// Validate that component has required inputs and outputs
+		hasInput := false
+		hasOutput := false
+		for _, node := range componentNodes {
+			if node.ComponentRole == "receiver" {
+				hasInput = true
+			}
+			if node.ComponentRole == "exporter" {
+				hasOutput = true
+			}
+		}
+
+		if !hasInput {
+			return nil, nil, nil, fmt.Errorf("component %d missing input (receiver)", componentIdx)
+		}
+		if !hasOutput {
+			return nil, nil, nil, fmt.Errorf("component %d missing output (exporter)", componentIdx)
+		}
+
+		// Build Fluent Bit components for this connected component
+		for _, node := range componentNodes {
+			// Create a copy of config to avoid mutating the original
+			config := make(map[string]any)
+			for k, v := range node.Config {
+				config[k] = v
+			}
+
+			// Add name if not already present
+			if _, hasName := config["name"]; !hasName {
+				config["name"] = utils.TrimAfterUnderscore(node.ComponentName)
+			}
+
+			// Add alias for identification
+			alias := fmt.Sprintf("%s_%s", utils.ToCamelCase(node.Name), utils.HashFromConfig(node.Config))
+			if _, hasAlias := config["alias"]; !hasAlias {
+				config["alias"] = alias
+			}
+
+			// For Fluent Bit, ensure tag/match fields are set appropriately
+			switch node.ComponentRole {
+			case "receiver":
+				// Inputs should have a tag field
+				if _, hasTag := config["tag"]; !hasTag {
+					config["tag"] = fmt.Sprintf("%s.%s", node.ComponentName, alias)
+				}
+				inputs = append(inputs, config)
+
+			case "processor":
+				// Filters should have a match field (default to * for all)
+				if _, hasMatch := config["match"]; !hasMatch {
+					config["match"] = "*"
+				}
+				filters = append(filters, config)
+
+			case "exporter":
+				// Outputs should have a match field (default to * for all)
+				if _, hasMatch := config["match"]; !hasMatch {
+					config["match"] = "*"
+				}
+				outputs = append(outputs, config)
+
+			default:
+				return nil, nil, nil, fmt.Errorf("unknown component role: %s", node.ComponentRole)
+			}
+		}
+	}
+
+	if len(inputs) == 0 {
+		return nil, nil, nil, fmt.Errorf("pipeline must have at least one input")
+	}
+	if len(outputs) == 0 {
+		return nil, nil, nil, fmt.Errorf("pipeline must have at least one output")
+	}
+
+	utils.Logger.Info(fmt.Sprintf("Successfully built Fluent Bit pipeline configurations: inputs=%d filters=%d outputs=%d",
+		len(inputs), len(filters), len(outputs)))
+
+	return inputs, filters, outputs, nil
+}
+
+// intersectSupportedSignals returns the intersection of two string slices
+func intersectSupportedSignals(firstSignals, secondSignals []string) []string {
+	intersection := []string{}
+	signalSet := make(map[string]bool)
+
+	for _, signal := range firstSignals {
+		signalSet[signal] = true
 	}
 	if canonical, ok := aliases[name]; ok {
 		return canonical
@@ -112,160 +396,19 @@ type signalPath struct {
 	exporters  []string
 }
 
+// Legacy functions for backward compatibility - delegates to new implementation
 func buildPipelines(graph models.PipelineGraph) (map[string]any, map[string]any, map[string]any, Pipelines, error) {
-	if len(graph.Nodes) == 0 {
-		return nil, nil, nil, nil, fmt.Errorf("empty pipeline graph")
+	connectedComponents, err := analyzeGraphStructure(graph, "OTEL")
+	if err != nil {
+		return nil, nil, nil, nil, err
 	}
-	nodes := map[string]*graphNode{}
-	aliases := map[string]bool{}
-	ids := make([]string, 0, len(graph.Nodes))
-	for _, node := range graph.Nodes {
-		id := strconv.Itoa(node.ComponentID)
-		if node.ComponentID <= 0 || nodes[id] != nil {
-			return nil, nil, nil, nil, fmt.Errorf("component IDs must be unique positive integers")
-		}
-		if node.ComponentRole != "receiver" && node.ComponentRole != "processor" && node.ComponentRole != "exporter" {
-			return nil, nil, nil, nil, fmt.Errorf("unknown component role")
-		}
-		if len(node.SupportedSignals) == 0 {
-			return nil, nil, nil, nil, fmt.Errorf("each component must support at least one signal")
-		}
-		for _, signal := range node.SupportedSignals {
-			if signal != "logs" && signal != "metrics" && signal != "traces" {
-				return nil, nil, nil, nil, fmt.Errorf("unknown telemetry signal")
-			}
-		}
-		alias, err := nodeAlias(node)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		if aliases[alias] {
-			return nil, nil, nil, nil, fmt.Errorf("component names must distinguish nodes with identical types and configurations")
-		}
-		aliases[alias] = true
-		nodes[id] = &graphNode{node: node, alias: alias}
-		ids = append(ids, id)
+	return buildOTELConfig(connectedComponents)
+}
+
+func buildFluentBitPipeline(graph models.PipelineGraph) ([]any, []any, []any, error) {
+	connectedComponents, err := analyzeGraphStructure(graph, "Fluent Bit")
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	sort.Slice(ids, func(i, j int) bool { return nodes[ids[i]].alias < nodes[ids[j]].alias })
-	edges := map[string]bool{}
-	for _, edge := range graph.Edges {
-		from, to := nodes[edge.Source], nodes[edge.Target]
-		if from == nil || to == nil {
-			return nil, nil, nil, nil, fmt.Errorf("edge references a nonexistent component")
-		}
-		if from.node.ComponentRole == "exporter" || to.node.ComponentRole == "receiver" {
-			return nil, nil, nil, nil, fmt.Errorf("edges must lead from receivers through processors to exporters")
-		}
-		key := edge.Source + ":" + edge.Target
-		if edges[key] {
-			return nil, nil, nil, nil, fmt.Errorf("duplicate graph edge")
-		}
-		edges[key] = true
-		from.next = append(from.next, edge.Target)
-	}
-	state := map[string]int{}
-	var visit func(string) error
-	visit = func(id string) error {
-		if state[id] == 1 {
-			return fmt.Errorf("pipeline graph contains a cycle")
-		}
-		if state[id] == 2 {
-			return nil
-		}
-		state[id] = 1
-		node := nodes[id]
-		sort.Slice(node.next, func(i, j int) bool { return nodes[node.next[i]].alias < nodes[node.next[j]].alias })
-		for _, next := range node.next {
-			if err := visit(next); err != nil {
-				return err
-			}
-		}
-		state[id] = 2
-		return nil
-	}
-	for _, id := range ids {
-		if err := visit(id); err != nil {
-			return nil, nil, nil, nil, err
-		}
-	}
-	paths := map[string]*signalPath{}
-	used := map[string]bool{}
-	for _, id := range ids {
-		if nodes[id].node.ComponentRole != "receiver" {
-			continue
-		}
-		for _, signal := range []string{"logs", "metrics", "traces"} {
-			if !supports(nodes[id].node, signal) {
-				continue
-			}
-			current := id
-			chain := []string{}
-			exporters := []string{}
-			pathIDs := []string{id}
-			for {
-				processors, destinations := []string{}, []string{}
-				for _, next := range nodes[current].next {
-					if !supports(nodes[next].node, signal) {
-						continue
-					}
-					if nodes[next].node.ComponentRole == "processor" {
-						processors = append(processors, next)
-					} else {
-						destinations = append(destinations, next)
-					}
-				}
-				if len(processors) > 1 || (len(processors) > 0 && len(destinations) > 0) {
-					return nil, nil, nil, nil, fmt.Errorf("ambiguous processor branch for %s: use one processor chain before exporter fan-out", signal)
-				}
-				if len(processors) == 1 {
-					current = processors[0]
-					chain = append(chain, nodes[current].alias)
-					pathIDs = append(pathIDs, current)
-					continue
-				}
-				for _, destination := range destinations {
-					exporters = append(exporters, nodes[destination].alias)
-					pathIDs = append(pathIDs, destination)
-				}
-				break
-			}
-			if len(exporters) == 0 {
-				continue
-			}
-			for _, pathID := range pathIDs {
-				used[pathID] = true
-			}
-			keyJSON, _ := json.Marshal([]any{signal, chain, exporters})
-			key := string(keyJSON)
-			if paths[key] == nil {
-				paths[key] = &signalPath{signal: signal, processors: chain, exporters: exporters}
-			}
-			paths[key].receivers = append(paths[key].receivers, nodes[id].alias)
-		}
-	}
-	receivers, processors, exporters := map[string]any{}, map[string]any{}, map[string]any{}
-	for _, id := range ids {
-		if !used[id] {
-			return nil, nil, nil, nil, fmt.Errorf("every component must belong to a supported receiver-to-exporter path")
-		}
-		node := nodes[id]
-		switch node.node.ComponentRole {
-		case "receiver":
-			receivers[node.alias] = node.node.Config
-		case "processor":
-			processors[node.alias] = node.node.Config
-		case "exporter":
-			exporters[node.alias] = node.node.Config
-		}
-	}
-	pipelines := Pipelines{}
-	for _, path := range paths {
-		sort.Strings(path.receivers)
-		pipeline := Pipeline{Receivers: path.receivers, Processors: path.processors, Exporters: path.exporters}
-		data, _ := json.Marshal(pipeline)
-		hash := sha256.Sum256(data)
-		name := path.signal + "/pipeline_" + hex.EncodeToString(hash[:6])
-		pipelines[name] = pipeline
-	}
-	return receivers, processors, exporters, pipelines, nil
+	return buildFluentBitConfig(connectedComponents)
 }
