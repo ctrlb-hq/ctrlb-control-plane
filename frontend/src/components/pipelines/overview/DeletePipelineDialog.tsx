@@ -12,12 +12,8 @@ import { Button } from "@/components/ui/button";
 import { AlertTriangle } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import pipelineServices from "@/services/pipeline";
-import kubernetesService from "@/services/kubernetes";
-import { toast } from "@/hooks/useToast";
-import { refreshKubernetesStatus } from "@/hooks/useKubernetesInstallations";
-import type { KubernetesInstallation } from "@/types/kubernetes.types";
-import { installationCommands } from "@/utils/kubernetes";
-import { ManifestCodeBlock } from "../kubernetes/ManifestCodeBlock";
+import { useGlobalSnackbar } from "@/context/useGlobalSnackbar";
+import { useGraphFlow } from "@/context/useGraphFlowContext";
 
 interface Props {
 	pipelineId: string;
@@ -26,54 +22,21 @@ interface Props {
 	children?: ReactNode;
 }
 
-const DeletePipelineDialog = ({ pipelineId, pipelineName, onDeleted, children }: Props) => {
-	const [isOpen, setIsOpen] = useState(false);
-	const [isDeleting, setIsDeleting] = useState(false);
-	const deleting = useRef(false);
-	const cancelButton = useRef<HTMLButtonElement>(null);
-	const [installations, setInstallations] = useState<KubernetesInstallation[] | null>(null);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState("");
-	const [loadAttempt, setLoadAttempt] = useState(0);
-
-	useEffect(() => {
-		if (!isOpen) return;
-		let active = true;
-		const controller = new AbortController();
-		setLoading(true);
-		setInstallations(null);
-		setError("");
-		kubernetesService
-			.getPipelineInstallations(pipelineId, controller.signal)
-			.then(data => {
-				if (active) setInstallations(data ?? []);
-			})
-			.catch((error: unknown) => {
-				if (active)
-					setError(error instanceof Error ? error.message : "Could not load pipeline installations.");
-			})
-			.finally(() => {
-				if (active) setLoading(false);
-			});
-		return () => {
-			active = false;
-			controller.abort();
-		};
-	}, [isOpen, pipelineId, loadAttempt]);
-
-	const handleDeletePipeline = async () => {
-		if (deleting.current || loading || !installations) return;
-		deleting.current = true;
-		setIsDeleting(true);
-		setError("");
+const DeletePipelineDialog = ({ isOpen, setIsOpen, pipelineOverview }: Props) => {
+	const { resetGraph } = useGraphFlow();
+	const { showSnackbar } = useGlobalSnackbar();
+	const handleDeletePipeline = async () => { 
 		try {
-			await pipelineServices.deletePipelineById(pipelineId);
-		} catch (error: unknown) {
-			setError(error instanceof Error ? error.message : "Failed to delete pipeline. Try again.");
-			return;
-		} finally {
-			deleting.current = false;
-			setIsDeleting(false);
+			if (pipelineOverview?.id) {
+				await pipelineServices.deletePipelineById(pipelineOverview.id);
+			}
+			showSnackbar("Pipeline deleted successfully", "success");
+			setIsOpen(false);
+			resetGraph();
+			window.location.reload();
+		} catch (error) {
+			console.error("Error deleting pipeline or collector:", error);
+			showSnackbar("Failed to delete pipeline or collector", "error");
 		}
 		setIsOpen(false);
 		onDeleted();
