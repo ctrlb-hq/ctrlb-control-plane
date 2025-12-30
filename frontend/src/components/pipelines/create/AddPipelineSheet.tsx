@@ -1,158 +1,145 @@
-import { Button } from "../../ui/button";
-import { PlusIcon } from "lucide-react";
-import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
+import { Dispatch, SetStateAction, useState } from "react";
 import {
-	Dialog,
-	DialogContent,
-	DialogFooter,
-	DialogTitle,
-	DialogDescription,
-} from "@/components/ui/dialog";
-import AddPipelineDetails from "./AddPipelineDetails";
-import { useState } from "react";
+  Drawer,
+  Box,
+  Dialog,
+  DialogTitle,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  Button,
+} from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
+import AddPipelineDetails from "@/components/pipelines/create/AddPipelineDetails";
+import PipelineEditorSheet from "@/components/pipelines/editor/PipelineGraphEditor";
 import { useGraphFlow } from "@/context/useGraphFlowContext";
-import PipelineEditorSheet from "../editor/PipelineGraphEditor";
-import KubernetesSetup from "../kubernetes/KubernetesSetup";
-import { refreshKubernetesStatus } from "@/hooks/useKubernetesInstallations";
 
-const AddPipelineSheet = () => {
-	const [mode, setMode] = useState<"vm" | "kubernetes">();
-	const [currentStep, setCurrentStep] = useState(0);
-	const [isSheetOpen, setIsSheetOpen] = useState(false);
-	const [isDialogOpen, setIsDialogOpen] = useState(false);
-	const [pipelineId, setPipelineId] = useState("");
-	const [pipelineName, setPipelineName] = useState("");
-	const [kubernetesCreated, setKubernetesCreated] = useState(false);
-	const { resetGraph, changesLog } = useGraphFlow();
+interface AddPipelineSheetProps {
+  isOpen: boolean;
+  setIsOpen: Dispatch<SetStateAction<boolean>>;
+}
 
-	const close = () => {
-		if (mode === "vm")
-			for (const key of [
-				"Sources",
-				"Destination",
-				"pipelinename",
-				"selectedAgentIds",
-				"changesLog",
-				"platform",
-			])
-				localStorage.removeItem(key);
-		resetGraph();
-		setCurrentStep(0);
-		setMode(undefined);
-		setKubernetesCreated(false);
-		setPipelineId("");
-		setPipelineName("");
-		setIsSheetOpen(false);
-		setIsDialogOpen(false);
-		refreshKubernetesStatus();
-	};
-	const setOpen = (open: boolean) => {
-		if (open) setIsSheetOpen(true);
-		else if (changesLog.length || (mode && currentStep === 0) || kubernetesCreated)
-			setIsDialogOpen(true);
-		else close();
-	};
-	return (
-		<>
-			<Sheet open={isSheetOpen} onOpenChange={setOpen}>
-				<SheetTrigger asChild>
-					<Button className="flex gap-1 bg-blue-500 text-white" variant="outline">
-						<PlusIcon className="h-4 w-4" />
-						Add new pipeline
-					</Button>
-				</SheetTrigger>
-				<SheetContent className={currentStep === 1 ? "w-screen p-0" : "overflow-y-auto"}>
-					<SheetTitle className="sr-only">Create a pipeline</SheetTitle>
-					{!mode ? (
-						<div className="mx-auto max-w-2xl space-y-5 py-10">
-							<h2 className="text-2xl font-semibold">Where will collectors run?</h2>
-							<button
-								onClick={() => setMode("kubernetes")}
-								className="w-full rounded-lg border p-5 text-left hover:border-blue-500"
-							>
-								<span className="block text-lg font-medium">Kubernetes</span>
-								<span className="mt-1 block text-sm text-gray-600">
-									One collector per node, shared configuration, pod logs, and node/pod/container metrics.
-								</span>
-							</button>
-							<button
-								onClick={() => setMode("vm")}
-								className="w-full rounded-lg border p-5 text-left hover:border-blue-500"
-							>
-								<span className="block text-lg font-medium">Linux or macOS</span>
-								<span className="mt-1 block text-sm text-gray-600">
-									Install a collector directly on a VM or host.
-								</span>
-							</button>
-						</div>
-					) : (
-						<>
-							{currentStep === 0 && !kubernetesCreated && (
-								<Button variant="ghost" className="mb-4" onClick={() => setMode(undefined)}>
-									Back to environments
-								</Button>
-							)}
-							{mode === "kubernetes" && (
-								<div hidden={currentStep !== 0}>
-									<KubernetesSetup
-										onCreated={() => setKubernetesCreated(true)}
-										onConfigure={(id, name) => {
-											setPipelineId(id);
-											setPipelineName(name);
-											setCurrentStep(1);
-										}}
-									/>
-								</div>
-							)}
-							{mode === "vm" && currentStep === 0 && (
-								<AddPipelineDetails
-									currentStep={currentStep}
-									setCurrentStep={setCurrentStep}
-									sendPipelineDataToParent={(id, name) => {
-										setPipelineId(id);
-										setPipelineName(name);
-									}}
-								/>
-							)}
-							{currentStep === 1 && (
-								<PipelineEditorSheet
-									pipelineId={pipelineId}
-									name={pipelineName}
-									setIsSheetOpen={value => {
-										const open = typeof value === "function" ? value(isSheetOpen) : value;
-										if (!open && mode === "kubernetes") {
-											setCurrentStep(0);
-											refreshKubernetesStatus();
-										} else if (!open) close();
-									}}
-									isEditModeStart
-									isKubernetes={mode === "kubernetes"}
-								/>
-							)}
-						</>
-					)}
-				</SheetContent>
-			</Sheet>
-			<Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-				<DialogContent>
-					<DialogTitle>
-						{kubernetesCreated ? "Close Kubernetes setup?" : "Discard unsaved setup?"}
-					</DialogTitle>
-					<DialogDescription>
-						{kubernetesCreated
-							? "The installation and saved pipeline remain available. Keep a copy of the manifest or a download command; its installation token is available only during this setup session. Unsaved configuration edits will be lost."
-							: "Unsaved form settings and configuration edits will be lost."}
-					</DialogDescription>
-					<DialogFooter>
-						<Button variant="outline" onClick={() => setIsDialogOpen(false)}>
-							Continue setup
-						</Button>
-						<Button onClick={close}>Close setup</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
-		</>
-	);
+const AddPipelineSheet = ({ isOpen, setIsOpen }: AddPipelineSheetProps) => {
+  const [currentStep, setCurrentStep] = useState(0);
+  const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [pipelineId, setPipelineId] = useState("");
+  const [pipelineName, setPipelineName] = useState("");
+
+  const { resetGraph, changesLog } = useGraphFlow();
+
+  const shouldShowDialog = () => {
+    return currentStep === 0 || changesLog.length > 0;
+  };
+
+  const handleDrawerClose = () => {
+    if (shouldShowDialog()) {
+      setIsDialogOpen(true);
+    } else {
+      setIsOpen(false);
+    }
+  };
+
+  const handleDialogOkay = () => {
+    localStorage.removeItem("Sources");
+    localStorage.removeItem("Destination");
+    localStorage.removeItem("pipelinename");
+    localStorage.removeItem("selectedAgentIds");
+    localStorage.removeItem("changesLog");
+    localStorage.removeItem("platform");
+
+    resetGraph();
+    setCurrentStep(0);
+    setIsDialogOpen(false);
+    setIsOpen(false);
+  };
+
+  const handleDialogCancel = () => {
+    setIsDialogOpen(false);
+  };
+
+  const getDataFromChild = (id: string, name: string) => {
+    setPipelineId(id);
+    setPipelineName(name);
+  };
+
+  return (
+    <>
+      <Drawer
+        anchor="right"
+        open={isOpen}
+        onClose={handleDrawerClose}
+        PaperProps={{
+          sx: {
+            width: "70vw",
+          },
+        }}
+      >
+        <Button
+			onClick={handleDrawerClose}
+			variant="text"
+			sx={{
+				position: "absolute",
+				top: 8,
+				right: 8,
+				minWidth: "auto",
+				padding: "3px",
+				color: "black",
+				zIndex: 10,
+				borderRadius: "10px",
+			}}
+			className="hover:bg-red-500 hover:text-white"
+		>
+			<CloseIcon  />
+		</Button>
+
+        <Box sx={{ height: "100%", overflow: "auto", pt: 4 }}>
+          {currentStep === 0 ? (
+            <AddPipelineDetails
+              sendPipelineDataToParent={getDataFromChild}
+              currentStep={currentStep}
+              setCurrentStep={setCurrentStep}
+            />
+          ) : (
+            <PipelineEditorSheet
+              pipelineId={pipelineId}
+              name={pipelineName}
+              setIsSheetOpen={setIsOpen}
+              isEditModeStart
+            />
+          )}
+        </Box>
+      </Drawer>
+      <Dialog
+        open={isDialogOpen}
+        onClose={handleDialogCancel}
+        aria-labelledby="discard-dialog-title"
+        aria-describedby="discard-dialog-description"
+      >
+        <DialogTitle id="discard-dialog-title">
+          {currentStep === 0
+            ? "Discard New Pipeline?"
+            : "Discard Pipeline Edits?"}
+        </DialogTitle>
+
+        <DialogContent>
+          <DialogContentText id="discard-dialog-description">
+            {currentStep === 0
+              ? "All your new pipeline details will be lost. Continue?"
+              : "Your graph changes will be lost."}
+          </DialogContentText>
+        </DialogContent>
+
+        <DialogActions>
+          <Button variant="contained" color="error" onClick={handleDialogCancel}>
+            Cancel
+          </Button>
+          <Button variant="contained" color="primary" onClick={handleDialogOkay}>
+            OK
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
+  );
 };
 
 export default AddPipelineSheet;
