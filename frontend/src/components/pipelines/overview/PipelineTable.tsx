@@ -9,12 +9,7 @@ import {
 } from "@mui/material";
 import { useGraphFlow } from "@/context/useGraphFlowContext";
 import pipelineServices from "@/services/pipeline";
-import kubernetesService from "@/services/kubernetes";
-import { useEffect, useState } from "react";
-import type { KubernetesInstallation } from "@/types/kubernetes.types";
-import { summarizeInstallations } from "@/utils/kubernetes";
-import { Button } from "@/components/ui/button";
-import { Trash2 } from "lucide-react";
+import { useEffect, useState} from "react";
 import ViewPipelineDetails from "./ViewPipelineDetails";
 import KubernetesPipelineDetails from "../kubernetes/KubernetesPipelineDetails";
 import DeletePipelineDialog from "./DeletePipelineDialog";
@@ -32,19 +27,40 @@ const PipelineTable = () => {
 	const [pipelines, setPipelines] = useState<pipeline[]>([]);
 	const [pipelineId, setPipelineId] = useState<string>("");
 	const [drawerOpen, setDrawerOpen] = useState(false);
-
-	const { setPipelineOverview } = usePipelineOverview();
 	const { resetGraph } = useGraphFlow();
-	const handleDeleted = (id: string) => {
-		setPipelines(current => current.filter(pipeline => String(pipeline.id) !== id));
-		setInstallations(current =>
-			current.filter(installation => String(installation.pipeline_id) !== id),
+
+	const handleGetPipelines = async () => {
+		const res = await pipelineServices.getAllPipelines();
+		setPipelines(res);
+	};
+
+	useEffect(() => {
+		handleGetPipelines();
+	}, []);
+
+	const handleRowClick = (id: string) => {
+		setPipelineId(id);
+		setDrawerOpen(true);
+	};
+
+	const handleCloseDrawer = () => {
+		setDrawerOpen(false);
+		setPipelineId("");
+		resetGraph();
+		// handleGetPipelines();
+	};
+
+	if (!pipelines || pipelines.length === 0) {
+		return (
+			<div className="flex flex-col gap-2 justify-center items-center">
+				<p className="font-bold text-xl mt-[6rem]">Get started</p>
+				<p className="text-gray-700">Create Your First Pipeline</p>
+				<p className="text-gray-700">
+					Pipelines collect data from the sources in the pipeline and route them to desired destination.
+				</p>
+			</div>
 		);
-		if (openPipeline === id) {
-			setOpenPipeline(undefined);
-			resetGraph();
-		}
-	}, [pipelineId, handleGetPipeline]);
+	}
 
 	const handleRowClick = (id: string) => {
 		setPipelineId(id);

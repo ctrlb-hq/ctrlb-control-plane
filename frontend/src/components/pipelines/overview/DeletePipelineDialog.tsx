@@ -1,30 +1,29 @@
 import {
 	Dialog,
-	DialogTrigger,
-	DialogContent,
-	DialogHeader,
 	DialogTitle,
-	DialogDescription,
-	DialogFooter,
-	DialogClose,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { AlertTriangle } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+	DialogContent,
+	DialogContentText,
+	DialogActions,
+	Button,
+	Alert,
+	Typography,
+} from "@mui/material";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import pipelineServices from "@/services/pipeline";
+import { PipelineOverviewInterface } from "@/types/pipeline.types";
 import { useGlobalSnackbar } from "@/context/useGlobalSnackbar";
 import { useGraphFlow } from "@/context/useGraphFlowContext";
 
 interface Props {
-	pipelineId: string;
-	pipelineName: string;
-	onDeleted: () => void;
-	children?: ReactNode;
+	open: boolean;
+	onClose: () => void;
+	pipelineOverview?: PipelineOverviewInterface;
 }
 
-const DeletePipelineDialog = ({ isOpen, setIsOpen, pipelineOverview }: Props) => {
-	const { resetGraph } = useGraphFlow();
+const DeletePipelineDialog = ({ open, onClose, pipelineOverview }: Props) => {
 	const { showSnackbar } = useGlobalSnackbar();
+	const { resetGraph } = useGraphFlow();
+  
 	const handleDeletePipeline = async () => { 
 		try {
 			if (pipelineOverview?.id) {
@@ -33,6 +32,7 @@ const DeletePipelineDialog = ({ isOpen, setIsOpen, pipelineOverview }: Props) =>
 			showSnackbar("Pipeline deleted successfully", "success");
 			setIsOpen(false);
 			resetGraph();
+			onClose();
 			window.location.reload();
 		} catch (error) {
 			console.error("Error deleting pipeline or collector:", error);
@@ -45,101 +45,45 @@ const DeletePipelineDialog = ({ isOpen, setIsOpen, pipelineOverview }: Props) =>
 	};
 
 	return (
-		<Dialog
-			open={isOpen}
-			onOpenChange={open => {
-				if (!deleting.current) setIsOpen(open);
-			}}
-		>
-			<DialogTrigger asChild>
-				{children ?? <Button variant="destructive">Delete Pipeline</Button>}
-			</DialogTrigger>
+		<Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+			<DialogTitle sx={{ color: "error.main", fontWeight: 600 }}>
+				Delete Pipeline
+			</DialogTitle>
 
-			<DialogContent
-				className="max-h-[90vh] overflow-y-auto sm:max-w-[38rem]"
-				aria-busy={isDeleting}
-				onOpenAutoFocus={event => {
-					event.preventDefault();
-					cancelButton.current?.focus();
-				}}
-			>
-				<DialogHeader>
-					<DialogTitle className="text-red-600 text-2xl font-semibold">Delete Pipeline</DialogTitle>
-					<DialogDescription className="text-base text-gray-700 mt-1">
-						Permanently delete {pipelineName}? This action cannot be undone.
-					</DialogDescription>
-				</DialogHeader>
+			<DialogContent>
+				<DialogContentText sx={{ mb: 2 }}>
+					Are you sure you want to permanently delete this pipeline?
+					This action <strong>cannot be undone</strong>.
+				</DialogContentText>
 
-				<div className="mt-4 space-y-2 text-sm text-gray-800">
-					<p>
-						<span className="font-medium">Pipeline ID:</span> {pipelineId}
-					</p>
-					<p>
-						<span className="font-medium">Pipeline Name:</span> {pipelineName}
-					</p>
-				</div>
+				<Typography variant="body2">
+					<strong>Pipeline ID:</strong> {pipelineOverview?.id}
+				</Typography>
+				<Typography variant="body2" sx={{ mb: 2 }}>
+					<strong>Pipeline Name:</strong> {pipelineOverview?.name}
+				</Typography>
 
-				<div
-					role="alert"
-					className="mt-4 flex items-start gap-3 bg-yellow-50 border border-yellow-300 text-yellow-800 px-4 py-3 rounded-lg shadow-sm"
+				<Alert
+					severity="warning"
+					icon={<WarningAmberIcon />}
 				>
-					<div className="pt-1">
-						<div className="bg-yellow-100 rounded-full p-1">
-							<AlertTriangle className="w-5 h-5 text-yellow-600" />
-						</div>
-					</div>
-					<p className="text-sm leading-snug">
-						The pipeline configuration will be removed and VM collectors will be detached. Associated
-						Kubernetes installations and collector records will be deleted, and their credentials revoked.
-						Running collectors may continue using their last configuration.
-					</p>
-				</div>
-
-				{loading && (
-					<p role="status" className="text-sm text-gray-500">
-						Checking associated installations...
-					</p>
-				)}
-				{!!installations?.length && (
-					<div className="min-w-0 space-y-3">
-						<p className="text-sm text-gray-700">
-							To stop Kubernetes collectors, run these commands in each installation's cluster before
-							deleting. The observability namespace is preserved. Save the commands if you need them later.
-						</p>
-						{installations.map(installation => (
-							<ManifestCodeBlock
-								key={installation.id}
-								title={`Uninstall ${installation.name} in ${installation.cluster_name}`}
-								code={installationCommands(installation.id).uninstall}
-							/>
-						))}
-					</div>
-				)}
-				{error && (
-					<p role="alert" className="text-sm text-red-700">
-						{error}
-					</p>
-				)}
-				{!loading && !installations && (
-					<Button variant="outline" onClick={() => setLoadAttempt(attempt => attempt + 1)}>
-						Retry loading installations
-					</Button>
-				)}
-				<DialogFooter className="mt-6">
-					<DialogClose asChild>
-						<Button ref={cancelButton} variant="outline" disabled={isDeleting}>
-							Cancel
-						</Button>
-					</DialogClose>
-					<Button
-						onClick={handleDeletePipeline}
-						variant="destructive"
-						disabled={isDeleting || loading || !installations}
-					>
-						{isDeleting ? "Deleting..." : "Delete"}
-					</Button>
-				</DialogFooter>
+					Deleting this pipeline will stop the collector on the associated
+					VM / Kubernetes node.
+				</Alert>
 			</DialogContent>
+
+			<DialogActions>
+				<Button onClick={onClose} variant="outlined">
+					Cancel
+				</Button>
+				<Button
+					onClick={handleDeletePipeline}
+					variant="contained"
+					color="error"
+				>
+					Delete
+				</Button>
+			</DialogActions>
 		</Dialog>
 	);
 };
