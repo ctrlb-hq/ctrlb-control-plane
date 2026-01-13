@@ -1,18 +1,18 @@
 {
-  "title": "Fluent Bit Syslog Input Configuration",
+  "title": "Fluent Bit Syslog (Local) Input Configuration",
   "type": "object",
   "properties": {
     "mode": {
       "type": "string",
       "title": "Mode",
-      "description": "Defines transport protocol mode for receiving syslog messages.",
-      "enum": ["unix_udp", "unix_tcp", "tcp", "udp"],
+      "description": "Defines Unix-socket protocol mode for receiving syslog messages locally.",
+      "enum": ["unix_udp", "unix_tcp"],
       "default": "unix_udp"
     },
     "path": {
       "type": "string",
       "title": "Path",
-      "description": "Absolute path to the Unix socket file. Required when mode is unix_tcp or unix_udp."
+      "description": "Absolute path to the Unix socket file (e.g. /tmp/in_syslog). Required for unix_tcp/unix_udp."
     },
     "unix_perm": {
       "type": "string",
@@ -20,25 +20,7 @@
       "description": "Permission of the Unix socket file. Only applies to unix_tcp or unix_udp modes.",
       "default": "0644"
     },
-    "listen": {
-      "type": "string",
-      "title": "Listen Address",
-      "description": "Network interface to bind. Only applies to tcp or udp modes.",
-      "default": "0.0.0.0"
-    },
-    "port": {
-      "type": "integer",
-      "title": "Port",
-      "description": "TCP/UDP port to listen for incoming connections. Only applies to tcp or udp modes.",
-      "default": 5140
-    },
-    "format": {
-      "type": "string",
-      "title": "TCP Framing Format",
-      "description": "TCP framing format. octet_counting for RFC 6587 compliant framing. Only applies to TCP modes.",
-      "enum": ["newline", "octet_counting"],
-      "default": "newline"
-    },
+
     "buffer_chunk_size": {
       "type": "string",
       "title": "Buffer Chunk Size",
@@ -77,6 +59,6 @@
       "default": false
     }
   },
-  "required": []
+  "required": ["path"]
 }
 

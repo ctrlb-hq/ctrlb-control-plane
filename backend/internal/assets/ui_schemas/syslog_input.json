@@ -13,16 +13,7 @@
         {
           "type": "Control",
           "scope": "#/properties/path",
-          "label": "Unix Socket Path",
-          "rule": {
-            "effect": "SHOW",
-            "condition": {
-              "scope": "#/properties/mode",
-              "schema": {
-                "enum": ["unix_udp", "unix_tcp"]
-              }
-            }
-          }
+          "label": "Unix Socket Path"
         },
         {
           "type": "Control",
@@ -34,48 +25,6 @@
               "scope": "#/properties/mode",
               "schema": {
                 "enum": ["unix_udp", "unix_tcp"]
-              }
-            }
-          }
-        },
-        {
-          "type": "Control",
-          "scope": "#/properties/listen",
-          "label": "Listen Address",
-          "rule": {
-            "effect": "SHOW",
-            "condition": {
-              "scope": "#/properties/mode",
-              "schema": {
-                "enum": ["tcp", "udp"]
-              }
-            }
-          }
-        },
-        {
-          "type": "Control",
-          "scope": "#/properties/port",
-          "label": "Port",
-          "rule": {
-            "effect": "SHOW",
-            "condition": {
-              "scope": "#/properties/mode",
-              "schema": {
-                "enum": ["tcp", "udp"]
-              }
-            }
-          }
-        },
-        {
-          "type": "Control",
-          "scope": "#/properties/format",
-          "label": "TCP Framing Format",
-          "rule": {
-            "effect": "SHOW",
-            "condition": {
-              "scope": "#/properties/mode",
-              "schema": {
-                "enum": ["tcp", "unix_tcp"]
               }
             }
           }
