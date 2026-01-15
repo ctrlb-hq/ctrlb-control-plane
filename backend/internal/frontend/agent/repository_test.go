@@ -203,3 +203,17 @@ func TestVMLatestAgentIgnoresNewerKubernetesEnrollment(t *testing.T) {
 		t.Fatalf("a Kubernetes enrollment must not complete VM setup: got %#v, error %v", latest, err)
 	}
 }
+
+func TestUpdateAgentIP(t *testing.T) {
+	db, mock, repo := setupMockDB(t)
+	defer db.Close()
+
+	mock.ExpectExec("UPDATE agents SET ip = ? WHERE id = ?").
+		WithArgs("10.0.0.9", "agent-9").
+		WillReturnResult(sqlmock.NewResult(1, 1))
+
+	err := repo.UpdateAgentIP("agent-9", "10.0.0.9")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
