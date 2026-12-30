@@ -55,10 +55,10 @@ func (q *QueueRepository) UpdateAgentStatus(agentID string, status string) error
 		UPDATE aggregated_agent_metrics
 		SET status = ?, updated_at = ?
 		WHERE agent_id = ?
-	`, status, time.Now(), agentID)
+	`, status, time.Now().Unix(), agentID)
 
 	if err != nil {
-		utils.Logger.Sugar().Errorf("Failed to update status for agent %s: %w", agentID, err)
+		utils.Logger.Sugar().Errorf("Failed to update status for agent %s: %v", agentID, err)
 		return err
 	}
 	return nil
@@ -69,6 +69,7 @@ func (q *QueueRepository) GetStaleAgents(cutoffTime int64) ([]string, error) {
 	rows, err := q.db.Query(`
 		SELECT agent_id FROM aggregated_agent_metrics
 		WHERE status = 'connected' AND updated_at < ?
+		  AND agent_id NOT IN (SELECT id FROM agents WHERE management_mode = 'pull')
 	`, cutoffTime)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query stale agents: %w", err)

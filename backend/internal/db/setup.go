@@ -63,6 +63,9 @@ func DBInit(dbPath string) (*sql.DB, error) {
 	if err := migrateKubernetes(db); err != nil {
 		return nil, err
 	}
+	if err := migrateFluentBitRoles(db); err != nil {
+		return nil, err
+	}
 
 	utils.Logger.Info("All tables created (or verified) successfully.")
 	return db, nil

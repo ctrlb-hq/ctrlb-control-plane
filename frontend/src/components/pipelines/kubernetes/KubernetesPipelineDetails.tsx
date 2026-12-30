@@ -1,20 +1,11 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogFooter,
-	DialogTitle,
-} from "@/components/ui/dialog";
-import { useGraphFlow } from "@/context/useGraphFlowContext";
 import {
 	refreshKubernetesStatus,
 	useKubernetesInstallations,
 } from "@/hooks/useKubernetesInstallations";
 import { installationCommands } from "@/utils/kubernetes";
-import PipelineEditorSheet from "../editor/PipelineGraphEditor";
+import KubernetesEditorDrawer from "../editor/KubernetesEditorDrawer";
 import { InstallationStatus } from "./InstallationStatus";
 import DeletePipelineDialog from "../overview/DeletePipelineDialog";
 
@@ -29,12 +20,7 @@ export default function KubernetesPipelineDetails({
 }) {
 	const { installations, error, loading, lastUpdated } = useKubernetesInstallations({ pipelineId });
 	const [editing, setEditing] = useState(false);
-	const [discarding, setDiscarding] = useState(false);
-	const { changesLog, clearChangesLog } = useGraphFlow();
-	const setEditorOpen = (open: boolean) => {
-		if (!open && changesLog.length) setDiscarding(true);
-		else setEditing(open);
-	};
+	const [deleteOpen, setDeleteOpen] = useState(false);
 	return (
 		<div className="flex h-full flex-col gap-5 overflow-y-auto p-2">
 			<div className="flex flex-wrap items-start justify-between gap-3 pr-8">
@@ -49,7 +35,9 @@ export default function KubernetesPipelineDetails({
 						Refresh
 					</Button>
 					<Button onClick={() => setEditing(true)}>View/edit configuration</Button>
-					<DeletePipelineDialog pipelineId={pipelineId} pipelineName={name} onDeleted={onDeleted} />
+					<Button variant="destructive" onClick={() => setDeleteOpen(true)}>
+						Delete Pipeline
+					</Button>
 				</div>
 			</div>
 			<p className="text-sm text-gray-600">
@@ -96,40 +84,20 @@ export default function KubernetesPipelineDetails({
 					? `Last refreshed ${new Date(lastUpdated).toLocaleString()}.`
 					: "Waiting for status."}
 			</p>
-			<Sheet open={editing} onOpenChange={setEditorOpen}>
-				<SheetContent className="w-screen p-0">
-					<SheetTitle className="sr-only">Edit Kubernetes pipeline</SheetTitle>
-					<PipelineEditorSheet
-						pipelineId={pipelineId}
-						name={name}
-						setIsSheetOpen={setEditing}
-						isEditModeStart={false}
-						isKubernetes
-					/>
-				</SheetContent>
-			</Sheet>
-			<Dialog open={discarding} onOpenChange={setDiscarding}>
-				<DialogContent>
-					<DialogTitle>Discard configuration edits?</DialogTitle>
-					<DialogDescription>
-						Your saved configuration remains in place. Unsaved edits will be lost.
-					</DialogDescription>
-					<DialogFooter>
-						<Button variant="outline" onClick={() => setDiscarding(false)}>
-							Keep editing
-						</Button>
-						<Button
-							onClick={() => {
-								clearChangesLog();
-								setDiscarding(false);
-								setEditing(false);
-							}}
-						>
-							Discard edits
-						</Button>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
+			{editing && (
+				<KubernetesEditorDrawer
+					pipelineId={pipelineId}
+					name={name}
+					onClose={() => setEditing(false)}
+				/>
+			)}
+			<DeletePipelineDialog
+				open={deleteOpen}
+				onClose={() => setDeleteOpen(false)}
+				pipelineId={pipelineId}
+				pipelineName={name}
+				onDeleted={onDeleted}
+			/>
 		</div>
 	);
 }

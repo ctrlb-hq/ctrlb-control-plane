@@ -60,7 +60,7 @@ func (a *FluentBitAdapter) startProcess() error {
 
 	// Monitor process in goroutine
 	a.wg.Add(1)
-	go a.monitorProcess()
+	go a.monitorProcess(cmd, a.processExited)
 
 	// Wait for Fluent Bit to be ready
 	if err := a.waitForReady(); err != nil {
@@ -77,15 +77,19 @@ func (a *FluentBitAdapter) startProcess() error {
 }
 
 // monitorProcess watches the Fluent Bit process and handles unexpected exits
-func (a *FluentBitAdapter) monitorProcess() {
+func (a *FluentBitAdapter) monitorProcess(cmd *exec.Cmd, exited chan struct{}) {
 	defer a.wg.Done()
 
 	// Wait for process to exit
-	err := a.process.Wait()
+	err := cmd.Wait()
+
+	// Signal before locking: StopAgent and startProcess wait on this channel with a.mu held.
+	close(exited)
 
 	a.mu.Lock()
-	a.isRunning = false
-	close(a.processExited)
+	if a.process == cmd {
+		a.isRunning = false
+	}
 	a.mu.Unlock()
 
 	if err != nil {
@@ -123,7 +127,8 @@ func (a *FluentBitAdapter) waitForReady() error {
 
 // checkHealth performs a health check on the running Fluent Bit instance
 func (a *FluentBitAdapter) checkHealth() error {
-	req, err := http.NewRequestWithContext(a.ctx, "GET", a.baseURL+apiV1Health, nil)
+	// /api/v1/health is 404 unless health_check is enabled in the config.
+	req, err := http.NewRequestWithContext(a.ctx, "GET", a.baseURL+apiV1Uptime, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create health check request: %w", err)
 	}
@@ -230,10 +235,10 @@ func (w *fluentBitLogWriter) Write(p []byte) (n int, err error) {
 		if w.isStderr {
 			msgLower := strings.ToLower(msg)
 			// Check if it contains actual error indicators
-			if strings.Contains(msgLower, "[error]") || 
-			   strings.Contains(msgLower, "failed") || 
-			   strings.Contains(msgLower, "cannot") ||
-			   strings.Contains(msgLower, "error:") {
+			if strings.Contains(msgLower, "[error]") ||
+				strings.Contains(msgLower, "failed") ||
+				strings.Contains(msgLower, "cannot") ||
+				strings.Contains(msgLower, "error:") {
 				logger.Logger.Error(w.prefix + msg)
 			} else {
 				// It's just informational output on stderr (banner, copyright, etc.)

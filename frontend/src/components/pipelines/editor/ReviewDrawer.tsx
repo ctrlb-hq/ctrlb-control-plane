@@ -8,6 +8,7 @@ interface ReviewDrawerProps {
   open: boolean;
   changesLog: any[];
   isDeploying: boolean;
+  isKubernetes?: boolean;
 
   onClose: () => void;
   onDeploy: () => void;
@@ -18,6 +19,7 @@ const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
   open,
   changesLog,
   isDeploying,
+  isKubernetes,
   onClose,
   onDeploy,
   onApplyConfig,
@@ -42,10 +44,10 @@ const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
     setConfig(change.finalConfig);
   };
 
-  const handleApply = () => {
+  const handleApply = (submittedConfig: unknown) => {
     if (!selectedChange) return;
 
-    onApplyConfig(selectedChange.id, config);
+    onApplyConfig(selectedChange.id, submittedConfig);
 
     setIsEditFormOpen(false);
     setSelectedChange(null);
@@ -177,10 +179,10 @@ const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
             {isDeploying ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Deploying…
+                {isKubernetes ? "Saving…" : "Deploying…"}
               </>
             ) : (
-              "Deploy Changes"
+              isKubernetes ? "Save configuration" : "Deploy Changes"
             )}
           </Button>
         </div>

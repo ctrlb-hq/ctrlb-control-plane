@@ -2,7 +2,7 @@ import React, { useState, ChangeEvent, FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import authService from "../../services/auth";
 import { RegisterCredentials } from "../../types/auth.types";
-import ProductBrand from "../ProductBrand";
+import ProductBrand from "@/components/ProductBrand";
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

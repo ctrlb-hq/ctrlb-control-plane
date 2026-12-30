@@ -126,7 +126,7 @@ const PluginDropdownOptions = React.memo(
             },
           }}
         >
-          ➕ Add {label}
+          Add {label}
         </Button>
         <Menu
 			anchorEl={anchorEl}

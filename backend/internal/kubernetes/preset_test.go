@@ -14,6 +14,7 @@ import (
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/constants"
 	frontendpipeline "github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/frontend/pipeline"
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/kubernetes"
+	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/models"
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/pkg/configcompiler"
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/utils"
 	"github.com/stretchr/testify/require"
@@ -114,7 +115,7 @@ func TestKubernetesPipelinePersistsEditableGraphAndStorageExtension(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, originalRevision, revision)
 	// Saving reassigns component database IDs; unchanged config keeps its revision.
-	require.NoError(t, repository.SyncPipelineGraph(nil, created.PipelineID, *graph))
+	require.NoError(t, repository.SyncPipelineGraph(nil, created.PipelineID, *graph, models.AgentTypeOTEL))
 	require.NoError(t, db.QueryRow("SELECT config_json FROM pipelines WHERE pipeline_id = ?", created.PipelineID).Scan(&persisted))
 	_, revision, err = kubernetes.CanonicalConfig(persisted)
 	require.NoError(t, err)
@@ -126,7 +127,7 @@ func TestKubernetesPipelinePersistsEditableGraphAndStorageExtension(t *testing.T
 			graph.Nodes[index].Config["timeout"] = "10s"
 		}
 	}
-	require.NoError(t, frontendpipeline.NewFrontendPipelineService(repository).SyncPipelineGraph(created.PipelineID, *graph))
+	require.NoError(t, frontendpipeline.NewFrontendPipelineService(repository, nil).SyncPipelineGraph(created.PipelineID, *graph))
 	i, err := service.Create(context.Background(), kubernetes.CreateInstallationRequest{Name: "test-installation", ClusterName: "test-cluster", PipelineID: created.PipelineID}, "tester")
 	require.NoError(t, err)
 	require.NotEqual(t, originalRevision, i.Installation.DesiredRevision)

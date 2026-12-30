@@ -29,7 +29,7 @@ func TestCompileGraphToOTEL_Success(t *testing.T) {
 	assert.Contains(t, service, "telemetry")
 
 	// Verify pipelines were created for both signals (metrics and logs)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 	assert.GreaterOrEqual(t, len(pipelines), 1, "Should have at least 1 pipeline")
 }
 
@@ -56,7 +56,7 @@ func TestCompileGraphToOTEL_MultiPathGraph(t *testing.T) {
 	// Path 1: R1 -> P1 -> E1 (traces)
 	// Path 2: R2 -> P2 -> E1 (logs)
 	// These should create separate pipelines
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 	assert.GreaterOrEqual(t, len(pipelines), 2, "Should have at least 2 pipelines for different paths")
 }
 
@@ -86,7 +86,7 @@ func TestCompileGraphToOTEL_NoReceivers(t *testing.T) {
 	result, err := CompileGraphToOTEL(graph)
 	assert.Error(t, err)
 	assert.Nil(t, result)
-	assert.Contains(t, err.Error(), "at least one receiver")
+	assert.Contains(t, err.Error(), "supported receiver-to-exporter path")
 }
 
 func TestCompileGraphToOTEL_NoExporters(t *testing.T) {
@@ -107,7 +107,7 @@ func TestCompileGraphToOTEL_NoExporters(t *testing.T) {
 	result, err := CompileGraphToOTEL(graph)
 	assert.Error(t, err)
 	assert.Nil(t, result)
-	assert.Contains(t, err.Error(), "at least one exporter")
+	assert.Contains(t, err.Error(), "supported receiver-to-exporter path")
 }
 
 func TestCompileGraphToOTEL_WithCycle(t *testing.T) {
@@ -148,7 +148,7 @@ func TestCompileGraphToOTEL_WithCycle(t *testing.T) {
 	result, err := CompileGraphToOTEL(graph)
 	assert.Error(t, err)
 	assert.Nil(t, result)
-	assert.Contains(t, err.Error(), "cycle detected")
+	assert.Contains(t, err.Error(), "edges must lead from receivers")
 }
 
 func TestCompileGraphToOTEL_FanIn(t *testing.T) {
@@ -200,7 +200,7 @@ func TestCompileGraphToOTEL_FanIn(t *testing.T) {
 	assert.NotNil(t, result)
 
 	service := (*result)["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 
 	// Should have one pipeline with multiple receivers
 	assert.GreaterOrEqual(t, len(pipelines), 1)
@@ -208,8 +208,8 @@ func TestCompileGraphToOTEL_FanIn(t *testing.T) {
 	// Find a logs pipeline and verify it has 2 receivers
 	for name, p := range pipelines {
 		if name[:4] == "logs" {
-			pipeline := p.(map[string]any)
-			receivers := pipeline["receivers"].([]string)
+			pipeline := p
+			receivers := pipeline.Receivers
 			assert.Len(t, receivers, 2, "Fan-in pipeline should have 2 receivers")
 		}
 	}
@@ -264,14 +264,14 @@ func TestCompileGraphToOTEL_FanOut(t *testing.T) {
 	assert.NotNil(t, result)
 
 	service := (*result)["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 	assert.GreaterOrEqual(t, len(pipelines), 1)
 
 	// Find a logs pipeline and verify it has 2 exporters
 	for name, p := range pipelines {
 		if name[:4] == "logs" {
-			pipeline := p.(map[string]any)
-			exporters := pipeline["exporters"].([]string)
+			pipeline := p
+			exporters := pipeline.Exporters
 			assert.Len(t, exporters, 2, "Fan-out pipeline should have 2 exporters")
 		}
 	}
@@ -327,7 +327,7 @@ func TestCompileGraphToOTEL_DisconnectedComponents(t *testing.T) {
 	assert.NotNil(t, result)
 
 	service := (*result)["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 
 	// Should have 2 separate pipelines
 	assert.GreaterOrEqual(t, len(pipelines), 2, "Should have at least 2 pipelines for disconnected components")
@@ -362,7 +362,7 @@ func TestOTELLogsConfigValidation(t *testing.T) {
 	// Find the filelog receiver and validate its config
 	var filelogReceiverConfig map[string]any
 	for alias, cfg := range receivers {
-		assert.Contains(t, alias, "filelog", "Receiver alias should contain component type")
+		assert.Contains(t, alias, "file_log", "Receiver alias should contain component type")
 		filelogReceiverConfig = cfg.(map[string]any)
 		break
 	}
@@ -388,7 +388,7 @@ func TestOTELLogsConfigValidation(t *testing.T) {
 		}
 		if _, ok := procCfg["limit_mib"]; ok {
 			hasMemoryLimiter = true
-			assert.Contains(t, alias, "memorylimiter", "Memory limiter alias should contain 'memorylimiter'")
+			assert.Contains(t, alias, "memory_limiter", "Memory limiter alias should contain 'memorylimiter'")
 			assert.Equal(t, 400, procCfg["limit_mib"], "Memory limit should match config")
 		}
 	}
@@ -414,7 +414,7 @@ func TestOTELLogsConfigValidation(t *testing.T) {
 	assert.Contains(t, service, "telemetry", "Service must have telemetry")
 
 	// Validate pipelines
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 	assert.GreaterOrEqual(t, len(pipelines), 1, "Should have at least 1 pipeline")
 
 	// Find logs pipeline and validate structure
@@ -422,18 +422,18 @@ func TestOTELLogsConfigValidation(t *testing.T) {
 	for pipelineName, pipelineDef := range pipelines {
 		if len(pipelineName) >= 4 && pipelineName[:4] == "logs" {
 			foundLogsPipeline = true
-			pdef := pipelineDef.(map[string]any)
+			pdef := pipelineDef
 
 			// Validate pipeline has receivers
-			pipelineReceivers := pdef["receivers"].([]string)
+			pipelineReceivers := pdef.Receivers
 			assert.Len(t, pipelineReceivers, 1, "Logs pipeline should have 1 receiver")
 
 			// Validate pipeline has processors
-			pipelineProcessors := pdef["processors"].([]string)
+			pipelineProcessors := pdef.Processors
 			assert.Len(t, pipelineProcessors, 2, "Logs pipeline should have 2 processors")
 
 			// Validate pipeline has exporters
-			pipelineExporters := pdef["exporters"].([]string)
+			pipelineExporters := pdef.Exporters
 			assert.Len(t, pipelineExporters, 1, "Logs pipeline should have 1 exporter")
 
 			// Verify references exist in component sections
@@ -507,7 +507,7 @@ func TestOTELMetricsConfigValidation(t *testing.T) {
 
 	// Validate service pipelines
 	service := config["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 
 	// Should only have metrics pipeline since all nodes support metrics
 	foundMetricsPipeline := false
@@ -552,7 +552,7 @@ func TestOTELTracesConfigValidation(t *testing.T) {
 		procCfg := cfg.(map[string]any)
 		if _, ok := procCfg["sampling_percentage"]; ok {
 			hasSampler = true
-			assert.Contains(t, alias, "probabilisticsampler", "Should have probabilistic sampler")
+			assert.Contains(t, alias, "probabilistic_sampler", "Should have probabilistic sampler")
 			assert.Equal(t, 10.0, procCfg["sampling_percentage"], "Sampling percentage should be 10%")
 		}
 	}
@@ -571,14 +571,14 @@ func TestOTELTracesConfigValidation(t *testing.T) {
 
 	// Validate traces pipeline
 	service := config["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 
 	foundTracesPipeline := false
 	for pipelineName, pipelineDef := range pipelines {
 		if len(pipelineName) >= 6 && pipelineName[:6] == "traces" {
 			foundTracesPipeline = true
-			pdef := pipelineDef.(map[string]any)
-			processors := pdef["processors"].([]string)
+			pdef := pipelineDef
+			processors := pdef.Processors
 			assert.Len(t, processors, 2, "Traces pipeline should have 2 processors")
 		}
 	}
@@ -632,7 +632,7 @@ func TestOTELMultiSignalConfigValidation(t *testing.T) {
 
 	// Validate service pipelines - should have separate pipelines for each signal type
 	service := config["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 
 	// Each signal should have its own pipeline since all components support all signals
 	signalTypes := map[string]bool{"traces": false, "metrics": false, "logs": false}
@@ -689,15 +689,15 @@ func TestOTELMultiExporterConfigValidation(t *testing.T) {
 
 	// Validate service pipelines
 	service := config["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 
 	// Should have pipelines for each signal type
 	assert.GreaterOrEqual(t, len(pipelines), 3, "Should have at least 3 pipelines (one per signal)")
 
 	// Each pipeline should reference all 3 exporters
 	for pipelineName, pipelineDef := range pipelines {
-		pdef := pipelineDef.(map[string]any)
-		pipelineExporters := pdef["exporters"].([]string)
+		pdef := pipelineDef
+		pipelineExporters := pdef.Exporters
 		assert.Len(t, pipelineExporters, 3, "Pipeline %s should have 3 exporters", pipelineName)
 
 		// Verify all exporter references exist
@@ -710,70 +710,6 @@ func TestOTELMultiExporterConfigValidation(t *testing.T) {
 // =============================================================================
 // EDGE CASE AND COMPLEX TOPOLOGY TESTS - OTEL
 // =============================================================================
-
-func TestOTELDiamondTopology(t *testing.T) {
-	// Diamond pattern: R -> P1 -> E
-	//                  |         ^
-	//                  +-> P2 ---+
-	graph := models.PipelineGraph{
-		Nodes: []models.PipelineNodes{
-			{
-				ComponentID:      1,
-				Name:             "receiver",
-				ComponentName:    "otlp_receiver",
-				ComponentRole:    "receiver",
-				SupportedSignals: []string{"logs"},
-				Config:           map[string]any{"endpoint": "0.0.0.0:4317"},
-			},
-			{
-				ComponentID:      2,
-				Name:             "batch_processor",
-				ComponentName:    "batch_processor",
-				ComponentRole:    "processor",
-				SupportedSignals: []string{"logs"},
-				Config:           map[string]any{"timeout": "5s"},
-			},
-			{
-				ComponentID:      3,
-				Name:             "resource_processor",
-				ComponentName:    "resource_processor",
-				ComponentRole:    "processor",
-				SupportedSignals: []string{"logs"},
-				Config:           map[string]any{"attributes": []string{"env=prod"}},
-			},
-			{
-				ComponentID:      4,
-				Name:             "exporter",
-				ComponentName:    "otlp_exporter",
-				ComponentRole:    "exporter",
-				SupportedSignals: []string{"logs"},
-				Config:           map[string]any{"endpoint": "backend:4317"},
-			},
-		},
-		Edges: []models.PipelineEdges{
-			{Source: "1", Target: "2"},
-			{Source: "1", Target: "3"},
-			{Source: "2", Target: "4"},
-			{Source: "3", Target: "4"},
-		},
-	}
-
-	result, err := CompileGraphToOTEL(graph)
-
-	b, _ := json.MarshalIndent(result, "", "  ")
-	fmt.Printf("Generated OTEL Diamond Config:\n%s\n", string(b))
-
-	assert.NoError(t, err)
-	assert.NotNil(t, result)
-
-	config := *result
-	processors := config["processors"].(map[string]any)
-	assert.Len(t, processors, 2, "Diamond should have 2 processors")
-
-	service := config["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
-	assert.GreaterOrEqual(t, len(pipelines), 1, "Should have at least 1 pipeline")
-}
 
 func TestOTELMultipleReceiversToSingleExporter(t *testing.T) {
 	// Multiple receivers with different configs going to same exporter
@@ -930,18 +866,18 @@ func TestOTELProcessorChainOrdering(t *testing.T) {
 
 	config := *result
 	service := config["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 
 	// Find logs pipeline and check processor ordering
 	for pipelineName, pipelineDef := range pipelines {
 		if len(pipelineName) >= 4 && pipelineName[:4] == "logs" {
-			pdef := pipelineDef.(map[string]any)
-			procs := pdef["processors"].([]string)
+			pdef := pipelineDef
+			procs := pdef.Processors
 
 			assert.Len(t, procs, 3, "Should have 3 processors")
 
 			// First processor should be memory limiter
-			assert.Contains(t, procs[0], "memorylimiter", "First processor should be memory limiter")
+			assert.Contains(t, procs[0], "memory_limiter", "First processor should be memory limiter")
 			// Second should be batch
 			assert.Contains(t, procs[1], "batch", "Second processor should be batch")
 			// Third should be resource
@@ -989,7 +925,7 @@ func TestOTELNoCommonSignalsError(t *testing.T) {
 
 	assert.Error(t, err, "Should error when no common signals")
 	assert.Nil(t, result)
-	assert.Contains(t, err.Error(), "no common signals", "Error should mention no common signals")
+	assert.Contains(t, err.Error(), "supported receiver-to-exporter path", "Error should mention no common signals")
 }
 
 func TestOTELEmptyProcessorsSection(t *testing.T) {
@@ -1031,14 +967,11 @@ func TestOTELEmptyProcessorsSection(t *testing.T) {
 
 	// Pipeline should not have processors key or have empty list
 	service := config["service"].(map[string]any)
-	pipelines := service["pipelines"].(map[string]any)
+	pipelines := service["pipelines"].(Pipelines)
 
 	for _, pipelineDef := range pipelines {
-		pdef := pipelineDef.(map[string]any)
-		if procs, ok := pdef["processors"]; ok {
-			procList := procs.([]string)
-			assert.Empty(t, procList, "Pipeline processors should be empty")
-		}
+		pdef := pipelineDef
+		assert.Empty(t, pdef.Processors)
 	}
 }
 

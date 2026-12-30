@@ -15,7 +15,7 @@ import {
 } from "@mui/material";
 import { useNavigate } from "react-router-dom";
 
-type Platform = "linux" | "macOS" | "kubernetes" | "openShift";
+type Platform = "linux" | "macOS";
 type AgentType = "otel" | "fluent-bit";
 
 interface formData {
@@ -175,14 +175,13 @@ const AddPipelineDetails = () => {
 						setPipelineID(data?.pipeline_id);
 						setShowConfigureButton(true);
 					}
-
-					await new Promise(resolve => setTimeout(resolve, CHECK_INTERVAL));
 				} catch (error) {
 					if (abortController.signal.aborted) {
 						break;
 					}
 					console.error("Error checking agents:", error);
 				}
+				await new Promise(resolve => setTimeout(resolve, CHECK_INTERVAL));
 			}
 		} catch (error) {
 			console.error("Error in checkAgentStatus:", error);
@@ -316,7 +315,7 @@ const AddPipelineDetails = () => {
 									Select a platform
 								</option>
 								<option value="linux">Linux</option>
-								<option value="macOS">macOS</option>
+								{formData.agentType !== "fluent-bit" && <option value="macOS">macOS</option>}
 							</select>
 							{errors.platform && touched.platform && (
 								<div className="flex items-center mt-1 text-red-500 text-sm">
@@ -371,7 +370,11 @@ const AddPipelineDetails = () => {
 										value="fluent-bit"
 										checked={formData.agentType === "fluent-bit"}
 										onChange={() => {
-											setFormData(prev => ({ ...prev, agentType: "fluent-bit" }));
+											setFormData(prev => ({
+												...prev,
+												agentType: "fluent-bit",
+												platform: prev.platform === "macOS" ? "" : prev.platform,
+											}));
 											setErrors(prev => ({ ...prev, agentType: false }));
 										}}
 										className="sr-only"

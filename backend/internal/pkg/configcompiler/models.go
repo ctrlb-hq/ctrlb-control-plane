@@ -1,12 +1,42 @@
 package configcompiler
 
+import (
+	"strings"
+
+	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/models"
+)
+
 type AgentType string
 
 const (
 	AgentTypeOTEL      AgentType = "otel"
 	AgentTypeFluentBit AgentType = "fluent-bit"
-	AgentTypeVector    AgentType = "vector"
 )
+
+// NormalizeAgentType maps the spellings stored by older collectors and by the
+// Kubernetes check-in ("OTEL", "", "fluentbit", "fb") to the canonical type.
+// Unknown values are returned unchanged so that callers can reject them.
+func NormalizeAgentType(agentType string) AgentType {
+	switch strings.ToLower(strings.TrimSpace(agentType)) {
+	case "", "otel":
+		return AgentTypeOTEL
+	case "fluent-bit", "fluentbit", "fb":
+		return AgentTypeFluentBit
+	default:
+		return AgentType(agentType)
+	}
+}
+
+// InferAgentType derives the agent type from the graph's component roles, for
+// pipelines that have no collector attached yet.
+func InferAgentType(graph models.PipelineGraph) AgentType {
+	for _, node := range graph.Nodes {
+		if fluentBitComponentRoles[node.ComponentRole] {
+			return AgentTypeFluentBit
+		}
+	}
+	return AgentTypeOTEL
+}
 
 // Pipeline represents an OTEL pipeline definition
 type Pipeline struct {

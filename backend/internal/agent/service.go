@@ -9,6 +9,7 @@ import (
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/constants"
 	frontendpipeline "github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/frontend/pipeline"
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/models"
+	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/pkg/configcompiler"
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/pkg/queue"
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/utils"
 )
@@ -47,8 +48,9 @@ func NewAgentService(agentRepository AgentRepositoryInterface, metricsRepository
 
 // RegisterAgent processes the registration of a new agent.
 func (a *AgentService) RegisterAgent(req *models.AgentRegisterRequest) (*AgentRegisterResponse, error) {
-	if string(req.Type) == "" {
-		req.Type = models.AgentTypeOTEL
+	req.Type = models.AgentType(configcompiler.NormalizeAgentType(string(req.Type)))
+	if req.Type != models.AgentTypeOTEL && req.Type != models.AgentTypeFluentBit {
+		return nil, fmt.Errorf("unsupported agent type: %s", req.Type)
 	}
 	req.RegisteredAt = time.Now().Unix()
 

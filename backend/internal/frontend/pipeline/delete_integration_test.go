@@ -66,6 +66,15 @@ func deletionCollector(t *testing.T, db *sql.DB, service *kubernetes.Service, in
 	return response.CollectorID
 }
 
+type stoppableAgents struct{}
+
+func (stoppableAgents) StopAgent(id string) error {
+	if id != "101" {
+		return fmt.Errorf("unexpected stop of agent %s", id)
+	}
+	return nil
+}
+
 func deletionCount(t *testing.T, db *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var count int
@@ -84,7 +93,7 @@ func requireVMAssignment(t *testing.T, db *sql.DB, agentID int, pipelineID sql.N
 
 func TestDeleteVMPipelineDetachesAgentsAndDeletesGraph(t *testing.T) {
 	db, repo, _ := deletionDatabase(t)
-	require.NoError(t, frontendpipeline.NewFrontendPipelineService(repo).DeletePipeline(1))
+	require.NoError(t, frontendpipeline.NewFrontendPipelineService(repo, stoppableAgents{}).DeletePipeline(1))
 
 	requireVMAssignment(t, db, 101, sql.NullInt64{}, sql.NullString{})
 	requireVMAssignment(t, db, 102, sql.NullInt64{Int64: 2, Valid: true}, sql.NullString{String: "pipeline-2", Valid: true})
@@ -109,7 +118,7 @@ func TestDeletePipelineRemovesAllInstallationsCollectorsAndCredentials(t *testin
 	}
 	unrelatedID := deletionCollector(t, db, service, unrelated, "worker-1")
 
-	require.NoError(t, frontendpipeline.NewFrontendPipelineService(repo).DeletePipeline(1))
+	require.NoError(t, frontendpipeline.NewFrontendPipelineService(repo, stoppableAgents{}).DeletePipeline(1))
 
 	requireVMAssignment(t, db, 101, sql.NullInt64{}, sql.NullString{})
 	requireVMAssignment(t, db, 102, sql.NullInt64{Int64: 2, Valid: true}, sql.NullString{String: "pipeline-2", Valid: true})
@@ -166,4 +175,13 @@ func TestDeletePipelineRollsBackAllChangesOnFailure(t *testing.T) {
 		kubernetes.CheckInRequest{NodeName: "worker-1", EngineStatus: "waiting"})
 	require.NoError(t, err)
 	require.Equal(t, collectorID, response.CollectorID)
+}
+
+func TestGetPipelineOverviewWithoutAgent(t *testing.T) {
+	db, repo, _ := deletionDatabase(t)
+	_, err := db.Exec("DELETE FROM agents WHERE pipeline_id = 1")
+	require.NoError(t, err)
+	overview, err := repo.GetPipelineOverview(1)
+	require.NoError(t, err)
+	require.Equal(t, "inactive", overview.Status)
 }

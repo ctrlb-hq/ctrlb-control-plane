@@ -1,6 +1,6 @@
 # CtrlB collector
 
-The **CTRLB Agent** is a flexible telemetry collection agent that supports multiple backends including **OpenTelemetry Collector** and **Fluent Bit**. Once installed, it connects to the CTRLB backend, shares its runtime status, and receives its initial configuration. The agent can be managed remotely through a set of defined HTTP endpoints.
+The collector runs OpenTelemetry Collector (embedded, the default) or Fluent Bit (as a child process) and applies pipeline configurations from the CtrlB control plane. The same binary supports VM collectors managed through inbound HTTP requests and Kubernetes collectors managed through outbound check-ins.
 
 `INSTALLATION_ID` selects the runtime. A nonempty value starts Kubernetes managed mode; otherwise the collector starts VM mode. Configuration comes from environment variables and an optional `.env` in the working directory.
 
@@ -21,96 +21,31 @@ AGENT_CONFIG_PATH=/tmp/ctrlb-collector-config.yaml \
 
 The collector starts with the bootstrap file, registers with the backend, and saves the returned configuration to `AGENT_CONFIG_PATH`. A nonempty `PIPELINE_NAME` asks the backend to create a new default pipeline and attach this collector. If you omit that variable, use the authenticated [pipeline attachment API](../docs/backend/api-reference.md#pipelines) to assign the enrolled collector. Its file watcher applies later configuration changes. The working directory must also be writable because VM mode writes `app.log` there.
 
-You can customize agent behavior using environment variables:
+`BACKEND_URL` is required. `AGENT_CONFIG_PATH` defaults to `./config.yaml`, which must exist before startup. `PIPELINE_NAME` and `STARTED_BY` default to empty strings in the binary; the VM installer requires both. The binary does not accept `--config` or `--backend` flags.
 
-- `AGENT_TYPE`: Type of telemetry backend to use (`otel`, `fluent-bit`, `fluentbit`, `fb`). Default is `otel`
-- `AGENT_CONFIG_PATH`: Path to the agent configuration file. Default is `./config.yaml`
-- `BACKEND_URL`: URL of the backend server. Default is `http://pipeline.ctrlb.ai:8096`
-- `PIPELINE_NAME`: Name of the pipeline (optional)
-- `STARTED_BY`: User who started the agent (optional)
-
-### Supported Backends
-
-#### OpenTelemetry Collector (Default)
-The OpenTelemetry Collector runs as an embedded library within the agent process.
-
-```bash
-export AGENT_TYPE=otel
-export AGENT_CONFIG_PATH=./otel-config.yaml
-./ctrlb_collector
-```
-
-#### Fluent Bit
-Fluent Bit runs as a child process controlled by the agent via HTTP APIs.
-
-```bash
-export AGENT_TYPE=fluent-bit
-export AGENT_CONFIG_PATH=./fluentbit-config.yaml
-./ctrlb_collector
-```
-
-See [Fluent Bit Integration Guide](../docs/collector/fluentbit-integration.md) for detailed setup instructions.
+The backend must reach VM collectors on port `3421` for configuration and lifecycle requests, and on port `8888` for the generated Prometheus metrics endpoint. See the [collector guide](../docs/collector/overview.md) for the environment variables, APIs, and networking details.
 
 The VM installation script expects release assets named `ctrlb-collector-<os>-<arch>`. The checked-in release workflows currently produce different names. Use a source build or a [container image](../docs/container-images.md) until the selected release provides compatible assets.
 
-## 🐳 Docker Deployment
+## Run with Fluent Bit
 
-### Building the Fluent Bit Agent Image
+Set `AGENT_TYPE=fluent-bit` (aliases: `fluentbit`, `fb`) to run Fluent Bit instead of the embedded OpenTelemetry Collector. The `fluent-bit` binary must be on `PATH` or in `/opt/fluent-bit/bin`. Use [fluentbit-config.yaml](internal/config/fluentbit-config.yaml) as the bootstrap configuration. Kubernetes managed mode supports OpenTelemetry only.
 
-Build the Docker image with Fluent Bit support:
+Every configuration is checked with `fluent-bit --dry-run` before it is saved; set `SKIP_CONFIG_VALIDATION=true` to skip that check. Fluent Bit serves its HTTP API on port `2020` and Prometheus metrics on port `2021`.
 
-```bash
-docker build -f Dockerfile.fluentbit -t ctrlb-agent-fluentbit:latest .
-```
-
-### Running the Fluent Bit Agent Container
-
-Run the agent container with Fluent Bit:
+To build and run the container image:
 
 ```bash
-docker run -d \
-  --name ctrlb-agent-fluentbit \
-  -p 3421:3421 \
-  -v $(pwd)/internal/config:/app/internal/config \
-  -v /var/log:/var/log \
+docker build -f agent/Dockerfile.fluentbit -t ctrlb-agent-fluentbit agent
+docker run --rm -p 3421:3421 -v /var/log:/var/log:ro \
   -e BACKEND_URL=http://host.docker.internal:8096 \
   -e AGENT_TYPE=fluent-bit \
-  -e AGENT_CONFIG_PATH=./internal/config/config.yaml \
-  -e PORT=3421 \
-  ctrlb-agent-fluentbit:latest
+  ctrlb-agent-fluentbit
 ```
 
-**Configuration Options:**
+[agent-fluentbit-install.sh](../scripts/agent-fluentbit-install.sh) installs Fluent Bit and the collector as a systemd service.
 
-- `-p 3421:3421` – Exposes the agent API port
-- `-v $(pwd)/internal/config:/app/internal/config` – Mounts config directory for dynamic updates
-- `-v /var/log:/var/log` – Mounts host logs for collection (optional)
-- `-e BACKEND_URL` – Backend server URL (use `host.docker.internal` for local development)
-- `-e AGENT_TYPE=fluent-bit` – Specifies Fluent Bit as the telemetry backend
-- `-e AGENT_CONFIG_PATH` – Path to Fluent Bit configuration file
-- `-e PORT=3421` – Agent API port
-
-**Useful Commands:**
-
-```bash
-# View agent logs
-docker logs -f ctrlb-agent-fluentbit
-
-# Stop the agent
-docker stop ctrlb-agent-fluentbit
-
-# Remove the container
-docker rm ctrlb-agent-fluentbit
-
-# Interactive mode (for testing)
-docker run -it --rm \
-  -e BACKEND_URL=http://host.docker.internal:8096 \
-  ctrlb-agent-fluentbit:latest
-```
-
----
-
-## 🌐 Agent API Endpoints
+## Install in Kubernetes
 
 Choose Kubernetes during pipeline setup, enter the collector-reachable control-plane URL and telemetry destination, and download or copy the generated installation manifest. Apply it to the intended cluster. The manifest runs one collector per eligible Linux node and provides its installation token, Kubernetes metadata, probes, and persistent node storage.
 
@@ -121,9 +56,7 @@ Setup and the manifest API currently default to `ghcr.io/ctrlb-hq/ctrlb-otel-col
 - [Management API and manifest](../docs/kubernetes-api.md)
 - [Image builds and publication](../docs/container-images.md)
 
-- `POST /agent/v1/start` – Start the telemetry collector (OTEL/Fluent Bit) without restarting the agent process.
-- `POST /agent/v1/stop` – Stop the telemetry collector while keeping the agent process alive.
-- `POST /agent/v1/shutdown` – Gracefully shut down the agent and collector.
+## Development
 
 Run the collector tests from its Go module:
 
@@ -131,29 +64,6 @@ Run the collector tests from its Go module:
 go -C agent test ./...
 ```
 
-- `POST /agent/v1/config` – Push updated configuration to the agent.
-
-> ℹ️ On initial startup, the agent fetches its configuration automatically from the backend.
-
----
-
-## 🛠️ Tech Stack
-
-- **Go** – Core implementation language.
-- **OpenTelemetry Collector** – Embedded telemetry collector (default).
-- **Fluent Bit** – Lightweight log processor (alternative backend).
-- **HTTP + Gorilla Mux** – Communication protocol and routing.
-
-## 📚 Documentation
-
-- [Fluent Bit Integration Guide](../docs/collector/fluentbit-integration.md)
-- [Fluent Bit Quick Start](../docs/collector/fluentbit-quickstart.md)
-- [Architecture Overview](../docs/architecture.md)
-
----
-
-## 📄 License
-
-AGPL License. See [LICENSE](../LICENSE) for more details.
+The component factories in [otel_factory.go](internal/adapters/otel_factory.go) define which OpenTelemetry receivers, processors, exporters, and extensions this binary can run. It is not the full upstream contrib distribution.
 
 See [LICENSE](LICENSE) for the collector license.

@@ -228,11 +228,11 @@ func TestPullCollectorsAreExcludedFromVMControlPaths(t *testing.T) {
 	collector := checkIn(t, service, i, kubernetes.CheckInRequest{NodeName: "worker-1", EngineStatus: "waiting"})
 	_, err := db.Exec("INSERT INTO aggregated_agent_metrics (agent_id, status, updated_at) VALUES (?, 'connected', ?)", collector.CollectorID, time.Now().Unix())
 	require.NoError(t, err)
-	queued, err := queue.NewQueueRepository(db).RefreshMonitoring()
+	queued, err := queue.NewQueueRepository(db).GetStaleAgents(time.Now().Unix() + 60)
 	require.NoError(t, err)
 	require.Empty(t, queued)
 	agents := frontendagent.NewFrontendAgentRepository(db)
-	_, _, err = agents.GetAgentNetworkInfoByID("1")
+	_, _, _, err = agents.GetAgentNetworkInfoByID("1")
 	require.Error(t, err, "legacy lifecycle commands cannot resolve a pull collector target")
 	pipelines := frontendpipeline.NewFrontendPipelineRepository(db)
 	require.Error(t, pipelines.DetachAgentFromPipeline(1, int(collector.CollectorID)))
@@ -247,11 +247,11 @@ func TestPullCollectorsAreExcludedFromVMControlPaths(t *testing.T) {
 	// Persisting a graph on a pull-only pipeline must not contact node addresses.
 	_, err = db.Exec("INSERT INTO pipeline_components (pipeline_id, component_role, component_name, name, config, supported_signals) VALUES (1, 'receiver', 'otlp_receiver', 'source', '{}', 'logs')")
 	require.NoError(t, err)
-	require.NoError(t, frontendpipeline.NewFrontendPipelineService(pipelines).SyncPipelineGraph(1, constants.DefaultPipelineGraph))
+	require.NoError(t, frontendpipeline.NewFrontendPipelineService(pipelines, nil).SyncPipelineGraph(1, constants.DefaultOTELPipelineGraph))
 	// A pipeline with no enrolled collectors is also valid.
 	_, err = db.Exec("INSERT INTO pipelines (pipeline_id, name, created_by) VALUES (2, 'new', 'tester')")
 	require.NoError(t, err)
-	require.NoError(t, frontendpipeline.NewFrontendPipelineService(pipelines).SyncPipelineGraph(2, constants.DefaultPipelineGraph))
+	require.NoError(t, frontendpipeline.NewFrontendPipelineService(pipelines, nil).SyncPipelineGraph(2, constants.DefaultOTELPipelineGraph))
 }
 
 func TestManagementRoutesRequireUserAndInstallationTokens(t *testing.T) {

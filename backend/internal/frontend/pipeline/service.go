@@ -101,9 +101,8 @@ func (f *FrontendPipelineService) DeletePipeline(pipelineId int) error {
 	var stopErrors []string
 
 	for _, agent := range attachedAgents {
-		if f.FrontendAgentService == nil {
-			stopErrors = append(stopErrors, fmt.Sprintf("agent %d: agent service is unavailable", agent.ID))
-			continue
+		if agent.ManagementMode == "pull" {
+			continue // Kubernetes collectors have no inbound API to stop.
 		}
 		if err := f.FrontendAgentService.StopAgent(strconv.FormatInt(agent.ID, 10)); err != nil {
 			stopErrors = append(stopErrors, fmt.Sprintf("agent %d: %v", agent.ID, err))
@@ -198,7 +197,14 @@ func (f *FrontendPipelineService) SyncPipelineGraph(pipelineId int, pipelineGrap
 		}
 	}
 
-	err = f.FrontendPipelineRepository.SyncPipelineGraph(nil, pipelineId, pipelineGraph, attachedAgents[0].Type)
+	// A pipeline may have no collector yet (for example, a Kubernetes pipeline
+	// edited before its first check-in), so fall back to the graph itself.
+	agentType := models.AgentType(configcompiler.InferAgentType(pipelineGraph))
+	if len(attachedAgents) > 0 {
+		agentType = attachedAgents[0].Type
+	}
+
+	err = f.FrontendPipelineRepository.SyncPipelineGraph(nil, pipelineId, pipelineGraph, agentType)
 	if err != nil {
 		return err
 	}
@@ -240,6 +246,18 @@ func (f *FrontendPipelineService) SyncConfig(agentId string) error {
 }
 
 func (f *FrontendPipelineService) sendConfigToAgents(agents []models.AgentInfoHome, pipelineGraph models.PipelineGraph) error {
+	// Kubernetes collectors pull their configuration at check-in.
+	pushAgents := make([]models.AgentInfoHome, 0, len(agents))
+	for _, agent := range agents {
+		if agent.ManagementMode != "pull" {
+			pushAgents = append(pushAgents, agent)
+		}
+	}
+	agents = pushAgents
+	if len(agents) == 0 {
+		return nil
+	}
+
 	var failedAgents []string
 	var lastErr error
 

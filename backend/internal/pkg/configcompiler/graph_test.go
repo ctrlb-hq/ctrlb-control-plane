@@ -203,55 +203,6 @@ func TestTopologicalSort(t *testing.T) {
 	})
 }
 
-func TestIntersectSignals(t *testing.T) {
-	t.Run("common signals", func(t *testing.T) {
-		nodes := []models.PipelineNodes{
-			{SupportedSignals: []string{"logs", "metrics", "traces"}},
-			{SupportedSignals: []string{"logs", "metrics"}},
-			{SupportedSignals: []string{"logs"}},
-		}
-
-		result := IntersectSignals(nodes)
-		assert.Equal(t, []string{"logs"}, result)
-	})
-
-	t.Run("no common signals", func(t *testing.T) {
-		nodes := []models.PipelineNodes{
-			{SupportedSignals: []string{"logs"}},
-			{SupportedSignals: []string{"metrics"}},
-		}
-
-		result := IntersectSignals(nodes)
-		assert.Empty(t, result)
-	})
-
-	t.Run("identical signals", func(t *testing.T) {
-		nodes := []models.PipelineNodes{
-			{SupportedSignals: []string{"logs", "metrics"}},
-			{SupportedSignals: []string{"logs", "metrics"}},
-		}
-
-		result := IntersectSignals(nodes)
-		assert.Len(t, result, 2)
-		assert.Contains(t, result, "logs")
-		assert.Contains(t, result, "metrics")
-	})
-
-	t.Run("empty nodes", func(t *testing.T) {
-		result := IntersectSignals([]models.PipelineNodes{})
-		assert.Nil(t, result)
-	})
-
-	t.Run("single node", func(t *testing.T) {
-		nodes := []models.PipelineNodes{
-			{SupportedSignals: []string{"logs", "metrics"}},
-		}
-
-		result := IntersectSignals(nodes)
-		assert.Len(t, result, 2)
-	})
-}
-
 func TestGetNodesByRole(t *testing.T) {
 	graph := models.PipelineGraph{
 		Nodes: []models.PipelineNodes{

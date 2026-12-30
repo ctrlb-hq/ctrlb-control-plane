@@ -11,21 +11,6 @@ import (
 // Alias Generation Tests
 // =============================================================================
 
-func TestGenerateOTELAlias(t *testing.T) {
-	node := models.PipelineNodes{
-		Name:          "my_receiver",
-		ComponentName: "otlp_receiver",
-		Config:        map[string]any{"endpoint": "0.0.0.0:4317"},
-	}
-
-	alias := GenerateOTELAlias(node)
-
-	// Verify the alias has the expected format: type/name_hash
-	assert.Contains(t, alias, "otlp/")
-	assert.Contains(t, alias, "my_receiver") // The actual name format
-	assert.Contains(t, alias, "_")           // Should have underscore before hash
-}
-
 func TestGenerateFBAlias(t *testing.T) {
 	node := models.PipelineNodes{
 		Name:          "my_input",

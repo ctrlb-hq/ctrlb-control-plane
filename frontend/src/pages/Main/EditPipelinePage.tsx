@@ -11,14 +11,17 @@ import ReactFlow, {
   Panel,
   ReactFlowInstance,
 } from "reactflow";
+import "reactflow/dist/style.css";
 import { Trash2 } from "lucide-react";
 import {FormControlLabel, Button, Switch} from "@mui/material";
 import { useGraphFlow } from "@/context/useGraphFlowContext";
 import { useGlobalSnackbar } from "@/context/useGlobalSnackbar";
 import pipelineServices from "@/services/pipeline";
+import { refreshKubernetesStatus } from "@/hooks/useKubernetesInstallations";
 import GenericNode from "@/components/pipelines/editor/GenericNode";
 import PluginDropdownOptions from "@/components/pipelines/editor/PluginDropdownOptions";
 import ReviewDrawer from "@/components/pipelines/editor/ReviewDrawer";
+import DiscardDialog from "@/components/pipelines/editor/DiscardDialog";
 
 type AgentType = "otel" | "fluent-bit";
 type FlowNodeType = "source" | "processor" | "destination";
@@ -52,13 +55,28 @@ const AGENT_ROLE_TO_FLOW_TYPE: Record<AgentRole, FlowNodeType> = {
   exporter: "destination",
 };
 
-const EditPipelinePage = () => {
-  const { pipelineId } = useParams<{ pipelineId: string }>();
+// Set only when a Kubernetes view embeds the editor; the route passes none.
+export interface KubernetesEditorProps {
+  pipelineId: string;
+  name: string;
+  initialEditMode?: boolean;
+  onClose: () => void;
+  onDeployed: () => void;
+}
+
+const EditPipelinePage = ({ kubernetes }: { kubernetes?: KubernetesEditorProps }) => {
+  const params = useParams<{ pipelineId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
+  const isKubernetes = !!kubernetes;
+  const pipelineId = kubernetes?.pipelineId ?? params.pipelineId;
   const pipelineName =
-    (location.state as any)?.pipelineName ?? "Pipeline Editor";
-  const [isEditMode, setIsEditMode] = useState(false);
+    kubernetes?.name ?? (location.state as any)?.pipelineName ?? "Pipeline Editor";
+  const [editMode, setIsEditMode] = useState(kubernetes?.initialEditMode ?? false);
+  const [isLoaded, setIsLoaded] = useState(false);
+  // No editing, and so no deploy, until the saved graph has loaded.
+  const isEditMode = editMode && isLoaded;
+  const [isDiscarding, setIsDiscarding] = useState(false);
   const [agentType, setAgentType] = useState<AgentType>("otel");
   const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [isDeploying, setIsDeploying] = useState(false);
@@ -85,12 +103,21 @@ const EditPipelinePage = () => {
 
   const { showSnackbar } = useGlobalSnackbar();
 
+  const close =
+    kubernetes?.onClose ??
+    (() => (changesLog.length ? setIsDiscarding(true) : navigate("/home")));
+
+  // Pending changes live in a shared context, so drop them when the editor closes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => clearChangesLog, []);
+
   useEffect(() => {
     const stored = localStorage.getItem("agentType") as AgentType;
-    if (stored === "otel" || stored === "fluent-bit") {
+    // Kubernetes collectors only run OpenTelemetry.
+    if (!isKubernetes && (stored === "otel" || stored === "fluent-bit")) {
       setAgentType(stored);
     }
-  }, []);
+  }, [isKubernetes]);
 
   const nodeTypes = useMemo(
     () => ({
@@ -122,39 +149,49 @@ const EditPipelinePage = () => {
   const fetchGraph = useCallback(async () => {
     if (!pipelineId) return;
 
+    setIsLoaded(false);
     setNodeValueDirect([]);
     setEdgeValueDirect([]);
     clearChangesLog();
 
-    const res = await pipelineServices.getPipelineGraph(pipelineId);
+    try {
+      const res = await pipelineServices.getPipelineGraph(pipelineId);
+      // The saved graph is authoritative; localStorage may describe another pipeline.
+      if (res.nodes?.length) {
+        setAgentType(["input", "filter", "output"].includes(res.nodes[0].component_role) ? "fluent-bit" : "otel");
+      }
 
-    const updatedNodes = res.nodes
-      .map((node: any, index: number) => {
-        const flowType =
-          AGENT_ROLE_TO_FLOW_TYPE[node.component_role as AgentRole];
-        if (!flowType) return null;
+      const updatedNodes = (res.nodes ?? [])
+        .map((node: any, index: number) => {
+          const flowType =
+            AGENT_ROLE_TO_FLOW_TYPE[node.component_role as AgentRole];
+          if (!flowType) return null;
 
-        return {
-          id: String(node.component_id),
-          type: flowType,
-          position: {
-            x: flowType === "source" ? 50 : flowType === "processor" ? 225 : 400,
-            y: 100 + index * 100,
-          },
-          data: node,
-        };
-      })
-      .filter(Boolean);
+          return {
+            id: String(node.component_id),
+            type: flowType,
+            position: {
+              x: flowType === "source" ? 50 : flowType === "processor" ? 225 : 400,
+              y: 100 + index * 100,
+            },
+            data: node,
+          };
+        })
+        .filter(Boolean);
 
-    const updatedEdges = res.edges.map((edge: any) => ({
-      id: `edge-${edge.source}-${edge.target}`,
-      source: String(edge.source),
-      target: String(edge.target),
-      animated: true,
-    }));
+      const updatedEdges = (res.edges ?? []).map((edge: any) => ({
+        id: `edge-${edge.source}-${edge.target}`,
+        source: String(edge.source),
+        target: String(edge.target),
+        animated: true,
+      }));
 
-    setNodeValueDirect(updatedNodes);
-    setEdgeValueDirect(updatedEdges);
+      setNodeValueDirect(updatedNodes);
+      setEdgeValueDirect(updatedEdges);
+      setIsLoaded(true);
+    } catch {
+      showSnackbar("Failed to load the pipeline configuration", "error");
+    }
   }, [pipelineId]);
 
   useEffect(() => {
@@ -183,7 +220,7 @@ const EditPipelinePage = () => {
   const handleDeployChanges = async () => {
     try {
       setIsDeploying(true);
-      showSnackbar("Deploying changes…", "loading");
+      showSnackbar(kubernetes ? "Saving configuration…" : "Deploying changes…", "loading");
 
       const roleMap = FLOW_TO_AGENT_ROLE[agentType];
 
@@ -202,11 +239,26 @@ const EditPipelinePage = () => {
         })),
       });
 
-      showSnackbar("Changes deployed successfully", "success");
+      showSnackbar(
+        kubernetes
+          ? "Configuration saved. Rollout is pending: collectors apply it at their next check-in."
+          : "Changes deployed successfully",
+        "success",
+      );
       clearChangesLog();
-      navigate("/home");
+      if (kubernetes) {
+        refreshKubernetesStatus();
+        kubernetes.onDeployed();
+      } else {
+        navigate("/home");
+      }
     } catch {
-      showSnackbar("Failed to deploy changes", "error");
+      showSnackbar(
+        kubernetes
+          ? "Could not save this configuration. Check that every source has an ordered path to a destination."
+          : "Failed to deploy changes",
+        "error",
+      );
     } finally {
       setIsDeploying(false);
     }
@@ -222,6 +274,7 @@ const EditPipelinePage = () => {
             control={
               <Switch
                 checked={isEditMode}
+                disabled={!isLoaded}
                 onChange={(_, v) => setIsEditMode(v)}
               />
             }
@@ -232,16 +285,23 @@ const EditPipelinePage = () => {
             Review
           </Button>
 
-          <Button variant="outlined" color="error" onClick={() => navigate("/home")}>
+          <Button variant="outlined" color="error" onClick={close}>
             Close
           </Button>
         </div>
       </div>
 
+      <DiscardDialog
+        open={isDiscarding}
+        onKeep={() => setIsDiscarding(false)}
+        onDiscard={() => navigate("/home")}
+      />
+
       <ReviewDrawer
         open={isReviewOpen}
         changesLog={changesLog}
         isDeploying={isDeploying}
+        isKubernetes={!!kubernetes}
         onClose={() => setIsReviewOpen(false)}
         onDeploy={handleDeployChanges}
         onApplyConfig={(id, config) => {

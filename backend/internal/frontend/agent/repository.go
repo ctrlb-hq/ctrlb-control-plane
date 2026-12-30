@@ -138,7 +138,7 @@ func (f *FrontendAgentRepository) GetAgent(id string) (*AgentInfoWithLabels, err
 }
 
 func (f *FrontendAgentRepository) GetAgentNetworkInfoByID(agentID string) (hostname, ip string, agentType models.AgentType, err error) {
-	query := `SELECT hostname, ip, type FROM agents WHERE id = ?`
+	query := `SELECT hostname, ip, type FROM agents WHERE id = ? AND management_mode = 'push'`
 
 	err = f.db.QueryRow(query, agentID).Scan(&hostname, &ip, &agentType)
 	if err != nil {
@@ -228,7 +228,7 @@ func (f *FrontendAgentRepository) GetRateMetricsForGraph(id string) (*[]AgentMet
 	for rows.Next() {
 		var traceRate, metricsRate, logsRate float64
 		var timestamp int64
-		err := rows.Scan(&logsRate, &traceRate, &metricsRate, &timestamp)
+		err := rows.Scan(&traceRate, &metricsRate, &logsRate, &timestamp)
 		if err != nil {
 			return nil, err
 		}

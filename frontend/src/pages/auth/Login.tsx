@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import authService from "../../services/auth";
 import { LoginCredentials } from "../../types/auth.types";
 import { ROUTES } from "../../constants";
-import ProductBrand from "../ProductBrand";
+import ProductBrand from "@/components/ProductBrand";
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

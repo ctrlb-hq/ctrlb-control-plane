@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -150,7 +151,7 @@ func TestFluentBitAdapter_ValidateConfigInMemory_EmptyInputs(t *testing.T) {
 func TestFluentBitAdapter_checkHealth_Success(t *testing.T) {
 	// Create mock HTTP server
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
+		if r.URL.Path == "/api/v1/uptime" {
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte("ok"))
 		}
@@ -169,7 +170,7 @@ func TestFluentBitAdapter_checkHealth_Success(t *testing.T) {
 func TestFluentBitAdapter_checkHealth_Failure(t *testing.T) {
 	// Create mock HTTP server that returns error
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
+		if r.URL.Path == "/api/v1/uptime" {
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte("error"))
 		}
@@ -300,39 +301,15 @@ func TestFluentBitAdapter_GetUptime_NotRunning(t *testing.T) {
 }
 
 func TestFluentBitAdapter_UpdateConfig_NotRunning(t *testing.T) {
-	// Create temporary config file
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, "config.yaml")
-
-	configContent := `service:
-  http_server: on
-  http_port: 2020
-  hot_reload: on
-
-pipeline:
-  inputs:
-    - name: cpu
-  outputs:
-    - name: stdout
-      match: '*'
-`
-	err := os.WriteFile(configPath, []byte(configContent), 0644)
-	require.NoError(t, err)
-
-	// Save original and restore after test
 	originalPath := constants.AGENT_CONFIG_PATH
-	constants.AGENT_CONFIG_PATH = configPath
+	constants.AGENT_CONFIG_PATH = filepath.Join(t.TempDir(), "missing.yaml")
 	defer func() { constants.AGENT_CONFIG_PATH = originalPath }()
 
 	var wg sync.WaitGroup
 	adapter := NewFluentBitAdapter(&wg)
-	adapter.isRunning = false
 
-	// Since fluent-bit binary may not be available in test environment,
-	// we expect an error but we're testing the flow
-	err = adapter.UpdateConfig()
-	// We expect error because fluent-bit binary is not available in test
-	assert.Error(t, err)
+	// When stopped, UpdateConfig starts the process, which needs the config file.
+	assert.ErrorContains(t, adapter.UpdateConfig(), "failed to start fluent-bit")
 }
 
 func TestFluentBitAdapter_UpdateConfig_WithReload(t *testing.T) {
@@ -349,7 +326,7 @@ func TestFluentBitAdapter_UpdateConfig_WithReload(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(mockReloadResp)
 			}
-		case "/api/v1/health":
+		case "/api/v1/uptime":
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte("ok"))
 		}
@@ -453,6 +430,28 @@ func TestFluentBitAdapter_MultipleInitialize(t *testing.T) {
 	assert.Contains(t, err.Error(), "already initialized")
 }
 
+func TestFluentBitAdapter_StopAgentReturnsWhenProcessExits(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "fluent-bit"), []byte("#!/bin/sh\nexec sleep 60\n"), 0755))
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	health := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer health.Close()
+
+	originalPath := constants.AGENT_CONFIG_PATH
+	constants.AGENT_CONFIG_PATH = filepath.Join(dir, "fluent-bit")
+	defer func() { constants.AGENT_CONFIG_PATH = originalPath }()
+
+	var wg sync.WaitGroup
+	adapter := NewFluentBitAdapter(&wg)
+	adapter.baseURL = health.URL
+	require.NoError(t, adapter.Initialize())
+
+	start := time.Now()
+	require.NoError(t, adapter.StopAgent())
+	assert.Less(t, time.Since(start), shutdownTimeout/2)
+	wg.Wait()
+}
+
 // Integration-style test (requires fluent-bit to be installed)
 func TestFluentBitAdapter_Integration(t *testing.T) {
 	if testing.Short() {
@@ -460,10 +459,8 @@ func TestFluentBitAdapter_Integration(t *testing.T) {
 	}
 
 	// Check if fluent-bit is available
-	if _, err := os.Stat("/usr/local/bin/fluent-bit"); os.IsNotExist(err) {
-		if _, err := os.Stat("/opt/fluent-bit/bin/fluent-bit"); os.IsNotExist(err) {
-			t.Skip("fluent-bit not installed, skipping integration test")
-		}
+	if _, err := exec.LookPath("fluent-bit"); err != nil {
+		t.Skip("fluent-bit not installed, skipping integration test")
 	}
 
 	// Create temporary config file
@@ -501,10 +498,7 @@ pipeline:
 
 	// Test Initialize
 	err = adapter.Initialize()
-	if err != nil {
-		t.Logf("Initialize failed (this is expected if fluent-bit is not properly installed): %v", err)
-		return
-	}
+	require.NoError(t, err)
 	defer adapter.GracefulShutdown()
 
 	// Wait a bit for startup

@@ -2,6 +2,7 @@ package configcompiler
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/models"
@@ -178,39 +179,11 @@ func GetNodesByRole(state *GraphState) (receivers, processors, exporters, inputs
 			outputs = append(outputs, nodeID)
 		}
 	}
+	// NodesByID is a map: sort so the same graph always compiles to the same config.
+	for _, ids := range [][]string{receivers, processors, exporters, inputs, filters, outputs} {
+		sort.Strings(ids)
+	}
 	return
-}
-
-// IntersectSignals returns the intersection of supported signals across nodes
-func IntersectSignals(nodes []models.PipelineNodes) []string {
-	if len(nodes) == 0 {
-		return nil
-	}
-
-	// Start with first node's signals
-	signalCount := make(map[string]int)
-	for _, signal := range nodes[0].SupportedSignals {
-		signalCount[signal] = 1
-	}
-
-	// Count occurrences across all nodes
-	for _, node := range nodes[1:] {
-		for _, signal := range node.SupportedSignals {
-			if _, exists := signalCount[signal]; exists {
-				signalCount[signal]++
-			}
-		}
-	}
-
-	// Collect signals that appear in all nodes
-	var result []string
-	for signal, count := range signalCount {
-		if count == len(nodes) {
-			result = append(result, signal)
-		}
-	}
-
-	return result
 }
 
 // otelComponentRoles are the valid component roles for OTEL agents
@@ -237,11 +210,11 @@ func ValidateGraphForAgentType(graph models.PipelineGraph, agentType string) err
 	var expectedRoles map[string]bool
 	var agentTypeName string
 
-	switch agentType {
-	case string(AgentTypeOTEL):
+	switch NormalizeAgentType(agentType) {
+	case AgentTypeOTEL:
 		expectedRoles = otelComponentRoles
 		agentTypeName = "OTEL"
-	case string(AgentTypeFluentBit):
+	case AgentTypeFluentBit:
 		expectedRoles = fluentBitComponentRoles
 		agentTypeName = "Fluent Bit"
 	default:

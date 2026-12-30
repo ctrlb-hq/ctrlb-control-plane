@@ -95,12 +95,6 @@ func validateGrepRules(config map[string]any, key string) ValidationErrors {
 		if regexPart == "" {
 			errors = append(errors, ValidationError{Field: key, Message: fmt.Sprintf("rule %d: REGEX cannot be empty", i+1)})
 		}
-		// else {
-		// 	// Validate regex syntax
-		// 	if _, err := regexp.Compile(regexPart); err != nil {
-		// 		errors = append(errors, ValidationError{Field: key, Message: fmt.Sprintf("rule %d: invalid regex '%s': %v", i+1, regexPart, err)})
-		// 	}
-		// }
 	}
 
 	return errors

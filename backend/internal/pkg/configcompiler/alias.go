@@ -21,16 +21,6 @@ var FluentBitComponentNameMap = map[string]string{
 	"stdout_output":           "stdout",
 }
 
-// GenerateOTELAlias creates a unique OTEL component alias
-// Format: componentType/nodeName_configHash
-func GenerateOTELAlias(node models.PipelineNodes) string {
-	componentType := utils.TrimAfterUnderscore(node.ComponentName)
-	nodeName := utils.ToCamelCase(node.Name)
-	configHash := utils.HashFromConfig(node.Config)
-
-	return fmt.Sprintf("%s/%s_%s", componentType, nodeName, configHash)
-}
-
 // GenerateFBAlias creates a unique Fluent Bit alias
 // Format: nodeName_configHash
 func GenerateFBAlias(node models.PipelineNodes) string {

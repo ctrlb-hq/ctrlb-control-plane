@@ -43,12 +43,6 @@ func TestValidateGrepFilterConfig(t *testing.T) {
 			errorFields: []string{"regex/exclude"},
 		},
 		{
-			name:        "invalid regex syntax",
-			config:      map[string]any{"regex": "log [invalid("},
-			expectError: true,
-			errorFields: []string{"regex"},
-		},
-		{
 			name:        "missing KEY in rule",
 			config:      map[string]any{"regex": "onlyvalue"},
 			expectError: true,

@@ -92,13 +92,13 @@ func (f *FrontendPipelineRepository) GetPipelineOverview(pipelineId int) (*Pipel
 			p.created_by                        AS created_by,
 			p.created_at                        AS created_at,
 			p.updated_at                        AS updated_at,
-			a.version                           AS agent_version,
+			IFNULL(a.version, '')               AS agent_version,
 			COALESCE(am.status, 'inactive')     AS status,              
-			a.hostname                          AS hostname,
-			a.platform                          AS platform,
-			a.ip                                AS ip_address,
-			a.id                                AS agent_id,
-			a.type                              AS type
+			IFNULL(a.hostname, '')              AS hostname,
+			IFNULL(a.platform, '')              AS platform,
+			IFNULL(a.ip, '')                    AS ip_address,
+			IFNULL(a.id, 0)                     AS agent_id,
+			IFNULL(a.type, '')                  AS type
 		FROM   pipelines                AS p
 		LEFT  JOIN agents               AS a  ON a.pipeline_id = p.pipeline_id
 		LEFT  JOIN aggregated_agent_metrics AS am ON am.agent_id   = a.id
@@ -247,7 +247,7 @@ func (f *FrontendPipelineRepository) GetAllAgentsAttachedToPipeline(PipelineId i
 
 	// Optimized query for SQLite
 	query := `
-		SELECT a.id, a.name, a.version, a.type, a.pipeline_name, a.hostname, a.IP, 
+		SELECT a.id, a.name, IFNULL(a.version, ''), IFNULL(a.type, ''), a.pipeline_name, IFNULL(a.hostname, ''), IFNULL(a.IP, ''), a.management_mode,
 		       IFNULL(m.logs_rate_sent, 0), IFNULL(m.traces_rate_sent, 0), 
 		       IFNULL(m.metrics_rate_sent, 0), IFNULL(m.status, '')
 		FROM agents a
@@ -262,7 +262,7 @@ func (f *FrontendPipelineRepository) GetAllAgentsAttachedToPipeline(PipelineId i
 
 	for rows.Next() {
 		agent := models.AgentInfoHome{}
-		err := rows.Scan(&agent.ID, &agent.Name, &agent.Version, &agent.Type, &agent.PipelineName, &agent.Hostname, &agent.IP,
+		err := rows.Scan(&agent.ID, &agent.Name, &agent.Version, &agent.Type, &agent.PipelineName, &agent.Hostname, &agent.IP, &agent.ManagementMode,
 			&agent.LogRate, &agent.TraceRate, &agent.MetricsRate, &agent.Status)
 		if err != nil {
 			return nil, err
@@ -515,7 +515,11 @@ func (f *FrontendPipelineRepository) SyncPipelineGraph(tx *sql.Tx, pipelineID in
 		}
 	}
 
-	jsonConfig, err := configcompiler.CompileGraph(graph, configcompiler.AgentType(agentType))
+	compilerType := configcompiler.AgentType(agentType)
+	if agentType == "" {
+		compilerType = configcompiler.InferAgentType(graph)
+	}
+	jsonConfig, err := configcompiler.CompileGraph(graph, compilerType)
 	if err != nil {
 		if shouldCommit {
 			_ = tx.Rollback()
@@ -558,7 +562,7 @@ func (f *FrontendPipelineRepository) GetAgentInfo(agentId int) (*models.AgentInf
 	agent := &models.AgentInfoHome{}
 	var pipelineName sql.NullString
 
-	err := f.db.QueryRow("SELECT id, name, version, pipeline_name, hostname, ip, type FROM agents WHERE id = ?", agentId).Scan(&agent.ID, &agent.Name, &agent.Version, &pipelineName, &agent.Hostname, &agent.IP, &agent.Type)
+	err := f.db.QueryRow("SELECT id, name, version, pipeline_name, hostname, ip, type, management_mode FROM agents WHERE id = ?", agentId).Scan(&agent.ID, &agent.Name, &agent.Version, &pipelineName, &agent.Hostname, &agent.IP, &agent.Type, &agent.ManagementMode)
 	if err != nil {
 		return nil, err
 	}

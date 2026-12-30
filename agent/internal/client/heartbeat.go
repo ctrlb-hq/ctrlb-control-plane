@@ -12,6 +12,7 @@ import (
 	"github.com/ctrlb-hq/ctrlb-collector/agent/internal/pkg/logger"
 	io_prometheus_client "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
 )
 
 // HeartbeatManager manages periodic heartbeat sending to the backend
@@ -46,7 +47,11 @@ func (h *HeartbeatManager) run() {
 	defer h.wg.Done()
 
 	// Wait a bit before first heartbeat to allow registration to complete
-	time.Sleep(5 * time.Second)
+	select {
+	case <-h.stopChan:
+		return
+	case <-time.After(5 * time.Second):
+	}
 
 	// Send first heartbeat immediately
 	h.sendHeartbeat()
@@ -101,7 +106,7 @@ func (h *HeartbeatManager) scrapeMetrics() (*HeartbeatRequest, error) {
 		}
 
 		// Parse Prometheus metrics
-		parser := expfmt.TextParser{}
+		parser := expfmt.NewTextParser(model.LegacyValidation)
 		metricFamilies, err := parser.TextToMetricFamilies(bufio.NewReader(resp.Body))
 		resp.Body.Close()
 
@@ -159,7 +164,7 @@ func extractOTELMetrics(families map[string]*io_prometheus_client.MetricFamily, 
 
 	cpuUtil := extractValue(families, "system_cpu_utilization")
 	if cpuUtil == 0 {
-		cpuUtil = extractValue(families, "otelcol_process_cpu_seconds_total")
+		cpuUtil = extractValue(families, "otelcol_process_cpu_seconds")
 	}
 	metrics.CPUUtilization = cpuUtil
 
@@ -234,8 +239,14 @@ func getLabelValue(labels []*io_prometheus_client.LabelPair, name string) string
 }
 
 func extractValue(families map[string]*io_prometheus_client.MetricFamily, name string) float64 {
-	family, ok := families[name]
-	if !ok || family == nil {
+	// Newer collectors append the Prometheus unit or type suffix.
+	family := families[name]
+	for _, suffix := range []string{"_total", "_bytes"} {
+		if family == nil {
+			family = families[name+suffix]
+		}
+	}
+	if family == nil {
 		return 0
 	}
 

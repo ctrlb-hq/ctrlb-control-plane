@@ -121,7 +121,7 @@ export const formatTimestampWithDate = (timestamp: number | undefined) => {
 	return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
 };
 
-// helpers.ts - OTEL install commands
+// OTEL install commands
 export const installCommands = {
 	linux: (pipelineName: string) => {
 		const backendUrl = API_BASE_URL.replace(/\/api$/, "");
@@ -141,31 +141,9 @@ export const installCommands = {
 // Fluent Bit install commands
 export const installCommandsFluentBit = {
   linux: (pipelineName: string) => {
-    const backendUrl = (import.meta as ImportMetaWithEnv).env.VITE_API_URL;
+    const backendUrl = API_BASE_URL.replace(/\/api$/, "");
     const startedBy  = localStorage.getItem("userEmail") ?? "";
     return `curl -fsSL https://raw.githubusercontent.com/ctrlb-hq/ctrlb-control-plane/refs/heads/main/scripts/agent-fluentbit-install.sh \
 | sudo BACKEND_URL="${backendUrl}" PIPELINE_NAME="${pipelineName}" STARTED_BY="${startedBy}" bash`;
-  },
-
-  macOS: (pipelineName: string) => {
-    const backendUrl = (import.meta as ImportMetaWithEnv).env.VITE_API_URL;
-    const startedBy  = localStorage.getItem("userEmail") ?? "";
-    return `curl -fsSL https://raw.githubusercontent.com/ctrlb-hq/ctrlb-control-plane/refs/heads/main/scripts/agent-fluentbit-install.sh \
-| sudo BACKEND_URL="${backendUrl}" PIPELINE_NAME="${pipelineName}" STARTED_BY="${startedBy}" bash`;
-  },
-
-  kubernetes: (pipelineName: string) => {
-    const backendUrl = (import.meta as ImportMetaWithEnv).env.VITE_API_URL;
-    const startedBy  = localStorage.getItem("userEmail") ?? "";
-    return `curl -fsSL https://raw.githubusercontent.com/ctrlb-hq/ctrlb-control-plane/refs/heads/main/scripts/control-plane-collector-fluent-bit-daemonset.yaml.template \
-| BACKEND_URL="${backendUrl}" PIPELINE_NAME="${pipelineName}" STARTED_BY="${startedBy}" envsubst | kubectl apply -f -`;
-  },
-
-  openShift: (pipelineName: string) => {
-    const backendUrl = (import.meta as ImportMetaWithEnv).env.VITE_API_URL;
-    const startedBy  = localStorage.getItem("userEmail") ?? "";
-    return `curl -fsSL https://raw.githubusercontent.com/ctrlb-hq/ctrlb-control-plane/refs/heads/main/scripts/control-plane-collector-fluent-bit-daemonset.yaml.template \
-| BACKEND_URL="${backendUrl}" PIPELINE_NAME="${pipelineName}" STARTED_BY="${startedBy}" envsubst | oc apply -f -`;
   },
 };
-

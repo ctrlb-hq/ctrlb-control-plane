@@ -72,7 +72,7 @@ func (r *Repository) CheckIn(ctx context.Context, installation *Installation, re
 	if errors.Is(err, sql.ErrNoRows) {
 		result, insertErr := tx.ExecContext(ctx, `INSERT INTO agents
 			(name, type, version, hostname, platform, ip, registered_at, pipeline_id, pipeline_name, management_mode)
-			VALUES (?, 'OTEL', ?, ?, ?, ?, ?, ?, (SELECT name FROM pipelines WHERE pipeline_id = ?), 'pull')`,
+			VALUES (?, 'otel', ?, ?, ?, ?, ?, ?, (SELECT name FROM pipelines WHERE pipeline_id = ?), 'pull')`,
 			fmt.Sprintf("%s/%s", installation.Name, req.NodeName), req.Version, req.NodeName,
 			req.Platform, req.PodIP, now, installation.PipelineID, installation.PipelineID)
 		if insertErr != nil {

@@ -61,6 +61,7 @@ func TestNewRouter_CallsAreWired(t *testing.T) {
 		path   string
 		method string
 	}{
+		{"/agent/v1/info", "GET"},
 		{"/agent/v1/start", "POST"},
 		{"/agent/v1/stop", "POST"},
 		{"/agent/v1/shutdown", "POST"},

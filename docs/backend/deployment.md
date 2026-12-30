@@ -49,7 +49,9 @@ go run ./cmd/backend
 To build a binary instead:
 
 ```bash
-go run cmd/backend/main.go
+cd backend
+CGO_ENABLED=1 go build -trimpath -o /tmp/ctrlb-control-plane-backend ./cmd/backend
+/tmp/ctrlb-control-plane-backend
 ```
 
 Each example starts in the repository root. The binary uses the working directory where you launch it, so keep that directory consistent across restarts.

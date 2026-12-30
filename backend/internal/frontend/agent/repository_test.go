@@ -160,10 +160,10 @@ func TestGetLatestAgentSince(t *testing.T) {
 	unixTimestamp := time.Now().Unix()
 	unixTimestampStr := strconv.FormatInt(unixTimestamp, 10)
 
-	mock.ExpectQuery("SELECT id, name, registered_at, pipeline_id FROM agents WHERE registered_at > \\? AND pipeline_id IS NOT NULL ORDER BY registered_at DESC LIMIT 1").
+	mock.ExpectQuery("SELECT id, name, registered_at, pipeline_id FROM agents WHERE registered_at > \\? AND pipeline_id IS NOT NULL AND management_mode = 'push'").
 		WithArgs(unixTimestampStr).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "registered_at", "pipeline_id"}).
-			AddRow("id1", "agent1", unixTimestamp, "123"))
+			AddRow("id1", "agent1", unixTimestamp, 1))
 
 	agent, err := repo.GetLatestAgentSince(unixTimestampStr)
 	if err != nil {
@@ -208,12 +208,29 @@ func TestUpdateAgentIP(t *testing.T) {
 	db, mock, repo := setupMockDB(t)
 	defer db.Close()
 
-	mock.ExpectExec("UPDATE agents SET ip = ? WHERE id = ?").
+	mock.ExpectExec("UPDATE agents SET ip = \\? WHERE id = \\?").
 		WithArgs("10.0.0.9", "agent-9").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
 	err := repo.UpdateAgentIP("agent-9", "10.0.0.9")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestGetRateMetricsForGraphMapsSignals(t *testing.T) {
+	db, mock, repo := setupMockDB(t)
+	defer db.Close()
+	mock.ExpectQuery("SELECT traces_rate_sent, metrics_rate_sent, logs_rate_sent, timestamp").
+		WillReturnRows(sqlmock.NewRows([]string{"traces", "metrics", "logs", "timestamp"}).AddRow(1, 2, 3, 100))
+
+	metrics, err := repo.GetRateMetricsForGraph("1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []float64{1, 2, 3} {
+		if got := (*metrics)[i].DataPoints[0].Value; got != want {
+			t.Errorf("%s = %v, want %v", (*metrics)[i].MetricName, got, want)
+		}
 	}
 }

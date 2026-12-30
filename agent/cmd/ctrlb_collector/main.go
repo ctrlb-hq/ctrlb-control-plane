@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"log"
 	"net/http"
 	"os"
 	"os/signal"
@@ -93,6 +95,10 @@ func runLegacy() {
 	if constants.AGENT_TYPE == "" {
 		logger.Logger.Info("AGENT_TYPE environment variable is not set. Using default value: otel.")
 		constants.AGENT_TYPE = "otel"
+	}
+
+	if constants.AGENT_TYPE == "fluentbit" || constants.AGENT_TYPE == "fb" {
+		constants.AGENT_TYPE = "fluent-bit"
 	}
 
 	isValid := slices.Contains(constants.SUPPORTED_AGENT_TYPES, constants.AGENT_TYPE)

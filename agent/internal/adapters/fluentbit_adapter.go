@@ -25,7 +25,6 @@ const (
 
 	// API endpoints
 	apiV2Reload  = "/api/v2/reload"
-	apiV1Health  = "/api/v1/health"
 	apiV1Metrics = "/api/v1/metrics"
 	apiV1Uptime  = "/api/v1/uptime"
 	apiRoot      = "/"
@@ -66,11 +65,6 @@ type FluentBitBuildInfo struct {
 type FluentBitUptimeInfo struct {
 	UptimeSec int64  `json:"uptime_sec"`
 	UptimeHr  string `json:"uptime_hr"`
-}
-
-// FluentBitHealthResponse represents health check response
-type FluentBitHealthResponse struct {
-	Status string `json:"status,omitempty"`
 }
 
 // FluentBitReloadResponse represents hot reload response
@@ -234,9 +228,6 @@ func (a *FluentBitAdapter) UpdateConfig() error {
 func (a *FluentBitAdapter) GracefulShutdown() error {
 	logger.Logger.Info("Starting graceful shutdown of Fluent Bit adapter...")
 
-	// Cancel context to stop any ongoing operations
-	a.cancel()
-
 	// Shutdown external services
 	shutdown.ShutdownServer()
 
@@ -244,6 +235,9 @@ func (a *FluentBitAdapter) GracefulShutdown() error {
 	if err := a.StopAgent(); err != nil {
 		logger.Logger.Sugar().Errorf("Error stopping Fluent Bit during shutdown: %v", err)
 	}
+
+	// Cancelling kills the process, so only do it after the graceful stop.
+	a.cancel()
 
 	logger.Logger.Info("Waiting for all goroutines to finish...")
 	done := make(chan struct{})

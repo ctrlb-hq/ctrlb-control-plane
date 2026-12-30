@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useCallback, useContext, useState } from "react";
 import { Snackbar, Alert, AlertColor } from "@mui/material";
 import { Loader2 } from "lucide-react";
 
@@ -22,7 +22,7 @@ export const GlobalSnackbarProvider: React.FC<{
   const [variant, setVariant] = useState<SnackbarVariant>("success");
   const [duration, setDuration] = useState<number | null>(4000);
 
-  const showSnackbar = (
+  const showSnackbar = useCallback((
     message: string,
     variant: SnackbarVariant = "success",
     duration: number = 4000
@@ -37,7 +37,7 @@ export const GlobalSnackbarProvider: React.FC<{
     }
 
     setOpen(true);
-  };
+  }, []);
 
   const handleClose = (
     _: React.SyntheticEvent | Event,

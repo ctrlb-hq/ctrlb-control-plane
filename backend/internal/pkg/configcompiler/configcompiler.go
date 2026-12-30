@@ -1,9 +1,6 @@
 package configcompiler
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/models"
@@ -11,7 +8,7 @@ import (
 
 // CompileGraph compiles a pipeline graph to the appropriate configuration format based on agent type
 func CompileGraph(graph models.PipelineGraph, agentType AgentType) (*map[string]any, error) {
-	switch agentType {
+	switch NormalizeAgentType(string(agentType)) {
 	case AgentTypeOTEL:
 		return CompileGraphToOTEL(graph)
 	case AgentTypeFluentBit:
@@ -22,7 +19,7 @@ func CompileGraph(graph models.PipelineGraph, agentType AgentType) (*map[string]
 }
 
 func CompileGraphToOTEL(graph models.PipelineGraph) (*map[string]any, error) {
-	return compileOTEL(graph)
+	return CompileGraphToJSON(graph)
 }
 
 func CompileGraphToFluentBit(graph models.PipelineGraph) (*map[string]any, error) {

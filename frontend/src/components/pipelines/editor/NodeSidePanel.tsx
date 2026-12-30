@@ -53,13 +53,14 @@ const NodeSidePanel: React.FC<NodeSidePanelProps> = ({
   );
   const [formErrors, setFormErrors] = useState<any[]>([]);
 
-  const lastConfigRef = useRef<string>("");
+  const lastInputRef = useRef<{ schema: unknown; config: string }>();
 
   useEffect(() => {
     const newConfigString = JSON.stringify(config);
-    if (newConfigString === lastConfigRef.current) return;
+    const last = lastInputRef.current;
+    if (last?.schema === formSchema && last?.config === newConfigString) return;
 
-    lastConfigRef.current = newConfigString;
+    lastInputRef.current = { schema: formSchema, config: newConfigString };
     setDraftConfig(applySchemaDefaults(formSchema, config));
     setShowErrors(false);
   }, [formSchema, config]);
@@ -105,7 +106,7 @@ const NodeSidePanel: React.FC<NodeSidePanelProps> = ({
   );
 
   const renderers = useMemo(
-    () => [...materialRenderers, customEnumRenderer, customKeyValueRenderer],
+    () => [...materialRenderers, customEnumRenderer, customKeyValueRenderer, scalarValueRenderer],
     [],
   );
 
@@ -133,6 +134,8 @@ const NodeSidePanel: React.FC<NodeSidePanelProps> = ({
       open={isOpen}
       onClose={handleDiscard}
       PaperProps={{
+        role: "dialog",
+        "aria-label": title,
         sx: {
           width: 550,
           display: "flex",

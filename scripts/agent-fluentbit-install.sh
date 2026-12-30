@@ -17,7 +17,6 @@ FLUENTBIT_BIN="/opt/fluent-bit/bin/fluent-bit"
 BACKEND_URL="${BACKEND_URL:-}"
 PIPELINE_NAME="${PIPELINE_NAME:-}"
 STARTED_BY="${STARTED_BY:-}"
-LOG_PATHS="${LOG_PATHS:-/var/log/*.log}"  # Default log paths to monitor
 
 # Require root
 if [ "$EUID" -ne 0 ]; then
@@ -29,8 +28,6 @@ fi
 [ -z "$BACKEND_URL" ] && read -p "Enter backend URL: " BACKEND_URL
 [ -z "$PIPELINE_NAME" ] && read -p "Enter pipeline name: " PIPELINE_NAME
 [ -z "$STARTED_BY" ] && read -p "Enter started by (email): " STARTED_BY
-read -p "Enter log paths to monitor (default: /var/log/*.log): " USER_LOG_PATHS
-[ -n "$USER_LOG_PATHS" ] && LOG_PATHS="$USER_LOG_PATHS"
 
 # Validate required fields
 if [[ -z "$BACKEND_URL" || -z "$PIPELINE_NAME" || -z "$STARTED_BY" ]]; then
@@ -57,7 +54,6 @@ echo "📦 Configuration:"
 echo "   • Architecture: ${OS}/${ARCH}"
 echo "   • Backend URL: ${BACKEND_URL}"
 echo "   • Pipeline: ${PIPELINE_NAME}"
-echo "   • Log Paths: ${LOG_PATHS}"
 echo ""
 echo "🏗️  Architecture:"
 echo "   Log Files → Fluent Bit (embedded) → CtrlB Collector → Backend"
@@ -187,7 +183,7 @@ BINARY_PATH="${INSTALL_DIR}/${COLLECTOR_NAME}"
 echo "🔍 Downloading binary from: $BINARY_URL"
 
 mkdir -p "$INSTALL_DIR"
-curl -L "$BINARY_URL" -o "$BINARY_PATH" || {
+curl -fL "$BINARY_URL" -o "$BINARY_PATH" || {
   echo "⚠️  Failed to download from GitHub releases. Using local build..."
   
   # Fallback: check if binary exists in parent directories

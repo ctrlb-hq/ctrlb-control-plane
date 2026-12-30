@@ -49,11 +49,9 @@ DOWNLOAD_BASE_URL="https://github.com/ctrlb-hq/ctrlb-control-plane/releases/down
 BINARY_URL="${DOWNLOAD_BASE_URL}/${COLLECTOR_VERSION}/${COLLECTOR_NAME}-${OS}-${ARCH}"
 BINARY_PATH="${INSTALL_DIR}/${COLLECTOR_NAME}"
 
-echo "🔍 Downloading binary from: $BINARY_URL"
-
-echo "📥 Downloading ${COLLECTOR_NAME} ${COLLECTOR_VERSION} for ${OS}/${ARCH}..."
+echo "Downloading ${COLLECTOR_NAME} ${COLLECTOR_VERSION} for ${OS}/${ARCH}..."
 mkdir -p "$INSTALL_DIR"
-curl -L "$BINARY_URL" -o "$BINARY_PATH"
+curl -fL "$BINARY_URL" -o "$BINARY_PATH"
 chmod +x "$BINARY_PATH"
 
 # Write configuration
