@@ -29,7 +29,7 @@ export const ComponentService = {
 			return data;
 		} catch (error: any) {
 			if (error.response.status === 401) {
-				return await ComponentService.getTransporterService(name);
+				return await ComponentService.getTransporterForm(name);
 			}
 			console.log(error);
 			const axiosError = error as AxiosError<ApiError>;

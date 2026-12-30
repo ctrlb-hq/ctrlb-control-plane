@@ -1,5 +1,5 @@
-import { Boxes } from "lucide-react";
-import { useEffect, useState, useCallback, useRef } from "react";
+import { Boxes, Loader2 } from "lucide-react";
+import { useEffect, useState, useCallback } from "react";
 import pipelineServices from "@/services/pipeline";
 import { PipelineOverviewInterface } from "@/types/pipeline.types";
 import "reactflow/dist/style.css";
@@ -13,8 +13,10 @@ import CloseIcon from "@mui/icons-material/Close";
 
 interface ViewPipelineDetailsProps {
 	pipelineId: string;
+	name: string;
 	open: boolean;
 	onClose: () => void;
+	onDeleted: () => void;
 }
 
 const MIN_WIDTH = 800;
@@ -22,54 +24,63 @@ const MAX_WIDTH = 1200;
 
 const ViewPipelineDetails = ({
 	pipelineId,
+	name,
 	open,
 	onClose,
+	onDeleted,
 }: ViewPipelineDetailsProps) => {
-	const [isOpen, setIsOpen] = useState(false);
+	const [overviewLoading, setOverviewLoading] = useState(false);
+	const [deleteOpen, setDeleteOpen] = useState(false);
 	const [width, setWidth] = useState(900);
-	const resizingRef = useRef(false);
 	const [pipelineOverviewData, setPipelineOverviewData] =
 		useState<PipelineOverviewInterface>();
 	const [tabs, setTabs] = useState<string>("overview");
-
 	const { showSnackbar } = useGlobalSnackbar();
 	const navigate = useNavigate();
 
 	const handleGetPipelineOverview = useCallback(async () => {
 		try {
+			setOverviewLoading(true);
 			const response = await pipelineServices.getPipelineOverviewById(pipelineId);
 			setPipelineOverviewData(response);
+			localStorage.setItem("agentType", response.type);
 		} catch (error) {
 			console.error("Error fetching pipeline overview:", error);
 			showSnackbar("Failed to fetch pipeline overview", "error");
 		}
+		finally {
+			setOverviewLoading(false);
+		}
 	}, [pipelineId, showSnackbar]);
 
-	useEffect(() => {
-		if (open) {
-			handleGetPipelineOverview();
-		}
-	}, [handleGetPipelineOverview, open]);
-
+	// Listeners are created per drag so removal gets the same functions after re-renders.
 	const startResize = () => {
-		resizingRef.current = true;
+		const resize = (e: MouseEvent) => {
+			const newWidth = window.innerWidth - e.clientX;
+			if (newWidth >= MIN_WIDTH && newWidth <= MAX_WIDTH) {
+				setWidth(newWidth);
+			}
+		};
+		const stopResize = () => {
+			document.removeEventListener("mousemove", resize);
+			document.removeEventListener("mouseup", stopResize);
+		};
 		document.addEventListener("mousemove", resize);
 		document.addEventListener("mouseup", stopResize);
 	};
 
-	const resize = (e: MouseEvent) => {
-		if (!resizingRef.current) return;
-		const newWidth = window.innerWidth - e.clientX;
-		if (newWidth >= MIN_WIDTH && newWidth <= MAX_WIDTH) {
-			setWidth(newWidth);
+	useEffect(() => {
+		if (!open) {
+			setPipelineOverviewData(undefined);
+			setTabs("overview");
+			localStorage.removeItem("agentType");
+			return;
 		}
-	};
 
-	const stopResize = () => {
-		resizingRef.current = false;
-		document.removeEventListener("mousemove", resize);
-		document.removeEventListener("mouseup", stopResize);
-	};
+		if (pipelineId) {
+			handleGetPipelineOverview();
+		}
+	}, [open, pipelineId, handleGetPipelineOverview]);
 
 	return (
 		<>
@@ -78,6 +89,8 @@ const ViewPipelineDetails = ({
 				open={open}
 				onClose={onClose}
 				PaperProps={{
+				role: "dialog",
+				"aria-label": pipelineOverviewData?.name ?? name,
 				sx: {
 					width,
 					display: "flex",
@@ -111,7 +124,7 @@ const ViewPipelineDetails = ({
 					<div className="relative flex justify-between items-center pr-10 py-2 border-b">
 						<div className="flex gap-2 items-center">
 						<Boxes size={28} />
-						<Typography variant="h6">{pipelineOverviewData?.name}</Typography>
+						<Typography variant="h6">{pipelineOverviewData?.name ?? name}</Typography>
 						</div>
 						<div className="flex gap-2">
 						<Button
@@ -126,14 +139,17 @@ const ViewPipelineDetails = ({
 						>
 							View / Edit Pipeline
 						</Button>
-						<DeletePipelineDialog
-							isOpen={isOpen}
-							setIsOpen={setIsOpen}
-							pipelineOverview={pipelineOverviewData}
-						/>
+						<Button
+							variant="contained"
+							color="error"
+							onClick={() => setDeleteOpen(true)}
+						>
+							Delete Pipeline
+						</Button>
 						</div>
 						<IconButton
 							size="small"
+							aria-label="Close"
 							onClick={onClose}
 							sx={{
 								position: "absolute",
@@ -167,12 +183,32 @@ const ViewPipelineDetails = ({
 					</Box>
 					{/* Body */}
 					<div className="flex-1 overflow-auto p-4">
-						{tabs === "overview" && <PipelineOverview pipelineId={pipelineId} />}
-						{tabs === "yaml" && (
-						<PipelinYAML jsonforms={pipelineOverviewData?.config} />
+						{overviewLoading ? (
+							<div className="flex justify-center items-center h-[200px]">
+								<Loader2 className="h-8 w-8 animate-spin text-gray-500" />
+							</div>
+						) : (
+							<>
+								{tabs === "overview" && pipelineOverviewData && (
+									<PipelineOverview
+										pipelineOverviewData={pipelineOverviewData}
+										onRefresh={handleGetPipelineOverview}
+									/>
+								)}
+								{tabs === "yaml" && (
+									<PipelinYAML jsonforms={pipelineOverviewData?.config} />
+								)}
+							</>
 						)}
 					</div>
 				</div>
+				<DeletePipelineDialog
+					open={deleteOpen}
+					onClose={() => setDeleteOpen(false)}
+					onDeleted={onDeleted}
+					pipelineId={pipelineId}
+					pipelineName={pipelineOverviewData?.name ?? name}
+				/>
 			</Drawer>
 		</>
 	);

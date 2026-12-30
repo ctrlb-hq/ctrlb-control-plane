@@ -1,15 +1,3 @@
-// export interface Pipeline {
-//     id: string;
-//     name: string;
-//     type: string;
-//     version: string;
-//     hostname: string;
-//     platform: string;
-//     config: Config;
-//     isPipeline: boolean;
-//     registeredAt: string;
-//   }
-
 export interface PipelineList {
 	id: string;
 	name: string;
@@ -36,8 +24,10 @@ export interface PipelineOverviewInterface {
 	ip_address: string;
 	hostname: string;
 	platform: string;
+	type: string;
 	created_at: number;
 	created_by: string;
+	updated_at: number;
 	labels: Record<string, string>;
 	config: {
 		exporters: Record<string, ExporterConfig>;

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ctrlb-hq/ctrlb-control-plane/backend/internal/models"
@@ -26,9 +27,10 @@ type FrontendPipelineRepositoryInterface interface {
 	DetachAgentFromPipeline(pipelineId int, agentId int) error
 	AttachAgentToPipeline(pipelineId int, agentId int) error
 	GetPipelineGraph(pipelineId int) (*models.PipelineGraph, error)
-	SyncPipelineGraph(tx *sql.Tx, pipelineID int, graph models.PipelineGraph) error
+	SyncPipelineGraph(tx *sql.Tx, pipelineID int, graph models.PipelineGraph, agentType models.AgentType) error
 	GetAgentInfo(agentId int) (*models.AgentInfoHome, error)
 	GetAgentPipelineId(agentId string) (*int, error)
+	DetachAllAgentsFromPipeline(pipelineId int) error
 }
 
 type FrontendPipelineServiceInterface interface {
@@ -45,14 +47,20 @@ type FrontendPipelineServiceInterface interface {
 	SyncConfig(agentId string) error
 }
 
+type FrontendPipelineAgentServiceInterface interface {
+	StopAgent(id string) error
+}
+
 type FrontendPipelineService struct {
 	FrontendPipelineRepository FrontendPipelineRepositoryInterface
+	FrontendAgentService       FrontendPipelineAgentServiceInterface
 }
 
 // NewFrontendPipelineService creates a new FrontendPipelineService
-func NewFrontendPipelineService(frontendPipelineRepository FrontendPipelineRepositoryInterface) FrontendPipelineServiceInterface {
+func NewFrontendPipelineService(frontendPipelineRepository FrontendPipelineRepositoryInterface, frontendAgentService FrontendPipelineAgentServiceInterface) FrontendPipelineServiceInterface {
 	return &FrontendPipelineService{
 		FrontendPipelineRepository: frontendPipelineRepository,
+		FrontendAgentService:       frontendAgentService,
 	}
 }
 
@@ -85,6 +93,30 @@ func (f *FrontendPipelineService) DeletePipeline(pipelineId int) error {
 		return utils.ErrPipelineDoesNotExists
 	}
 
+	attachedAgents, err := f.FrontendPipelineRepository.GetAllAgentsAttachedToPipeline(pipelineId)
+	if err != nil {
+		return err
+	}
+
+	var stopErrors []string
+
+	for _, agent := range attachedAgents {
+		if agent.ManagementMode == "pull" {
+			continue // Kubernetes collectors have no inbound API to stop.
+		}
+		if err := f.FrontendAgentService.StopAgent(strconv.FormatInt(agent.ID, 10)); err != nil {
+			stopErrors = append(stopErrors, fmt.Sprintf("agent %d: %v", agent.ID, err))
+		}
+	}
+
+	if err := f.FrontendPipelineRepository.DetachAllAgentsFromPipeline(pipelineId); err != nil {
+		return err
+	}
+
+	if len(stopErrors) > 0 {
+		return fmt.Errorf("failed to clean up agents before deleting pipeline: stop errors: %s", strings.Join(stopErrors, "; "))
+	}
+
 	return f.FrontendPipelineRepository.DeletePipeline(pipelineId)
 }
 
@@ -109,17 +141,25 @@ func (f *FrontendPipelineService) AttachAgentToPipeline(pipelineId int, agentId 
 		return utils.ErrPipelineDoesNotExists
 	}
 
-	err := f.FrontendPipelineRepository.AttachAgentToPipeline(pipelineId, agentId)
+	// Get agent info first to check compatibility
+	agent, err := f.FrontendPipelineRepository.GetAgentInfo(agentId)
 	if err != nil {
 		return err
 	}
 
+	// Get pipeline graph
 	graph, err := f.GetPipelineGraph(pipelineId)
 	if err != nil {
 		return err
 	}
 
-	agent, err := f.FrontendPipelineRepository.GetAgentInfo(agentId)
+	// Validate that the pipeline graph is compatible with the agent type
+	if err := configcompiler.ValidateGraphForAgentType(*graph, string(agent.Type)); err != nil {
+		return fmt.Errorf("cannot attach agent to pipeline: %w", err)
+	}
+
+	// Attach agent to pipeline
+	err = f.FrontendPipelineRepository.AttachAgentToPipeline(pipelineId, agentId)
 	if err != nil {
 		return err
 	}
@@ -143,23 +183,45 @@ func (f *FrontendPipelineService) SyncPipelineGraph(pipelineId int, pipelineGrap
 		return utils.ErrPipelineDoesNotExists
 	}
 
-	err := f.FrontendPipelineRepository.SyncPipelineGraph(nil, pipelineId, pipelineGraph)
+	// Get all attached agents to validate compatibility
+	attachedAgents, err := f.FrontendPipelineRepository.GetAllAgentsAttachedToPipeline(pipelineId)
 	if err != nil {
 		return err
 	}
 
-	attachedAgent, err := f.FrontendPipelineRepository.GetAllAgentsAttachedToPipeline(pipelineId)
+	// Validate that the new graph is compatible with all attached agent types
+	for _, agent := range attachedAgents {
+		if err := configcompiler.ValidateGraphForAgentType(pipelineGraph, string(agent.Type)); err != nil {
+			return fmt.Errorf("pipeline graph incompatible with attached agent '%s' (ID: %d): %w",
+				agent.Name, agent.ID, err)
+		}
+	}
+
+	// A pipeline may have no collector yet (for example, a Kubernetes pipeline
+	// edited before its first check-in), so fall back to the graph itself.
+	agentType := models.AgentType(configcompiler.InferAgentType(pipelineGraph))
+	if len(attachedAgents) > 0 {
+		agentType = attachedAgents[0].Type
+	}
+
+	err = f.FrontendPipelineRepository.SyncPipelineGraph(nil, pipelineId, pipelineGraph, agentType)
 	if err != nil {
 		return err
 	}
 
-	return f.sendConfigToAgents(attachedAgent, pipelineGraph)
+	return f.sendConfigToAgents(attachedAgents, pipelineGraph)
 }
 
 func (f *FrontendPipelineService) SyncConfig(agentId string) error {
 	pipelineId, err := f.FrontendPipelineRepository.GetAgentPipelineId(agentId)
 	if err != nil {
 		return err
+	}
+
+	// Agent doesn't have a pipeline attached yet, nothing to sync
+	if pipelineId == nil {
+		utils.Logger.Info(fmt.Sprintf("Agent %s has no pipeline attached, skipping config sync", agentId))
+		return nil
 	}
 
 	graph, err := f.GetPipelineGraph(*pipelineId)
@@ -184,20 +246,42 @@ func (f *FrontendPipelineService) SyncConfig(agentId string) error {
 }
 
 func (f *FrontendPipelineService) sendConfigToAgents(agents []models.AgentInfoHome, pipelineGraph models.PipelineGraph) error {
-	config, err := configcompiler.CompileGraphToJSON(pipelineGraph)
-	if err != nil {
-		return err
+	// Kubernetes collectors pull their configuration at check-in.
+	pushAgents := make([]models.AgentInfoHome, 0, len(agents))
+	for _, agent := range agents {
+		if agent.ManagementMode != "pull" {
+			pushAgents = append(pushAgents, agent)
+		}
 	}
-
-	jsonData, err := json.Marshal(config)
-	if err != nil {
-		return fmt.Errorf("error marshaling config: %v", err)
+	agents = pushAgents
+	if len(agents) == 0 {
+		return nil
 	}
 
 	var failedAgents []string
 	var lastErr error
 
 	for _, agent := range agents {
+		// Compile config based on agent type
+		var config *map[string]any
+		var err error
+
+		config, err = configcompiler.CompileGraph(pipelineGraph, configcompiler.AgentType(agent.Type))
+
+		if err != nil {
+			failedAgents = append(failedAgents, fmt.Sprintf("Agent[ID:%v]", agent.ID))
+			lastErr = err
+			utils.Logger.Sugar().Errorf("Failed to compile config for agent [ID:%v]: %v", agent.ID, err)
+			continue
+		}
+
+		jsonData, err := json.Marshal(config)
+		if err != nil {
+			failedAgents = append(failedAgents, fmt.Sprintf("Agent[ID:%v]", agent.ID))
+			lastErr = fmt.Errorf("error marshaling config: %v", err)
+			continue
+		}
+
 		if err := f.sendConfigToSingleAgent(agent, jsonData); err != nil {
 			failedAgents = append(failedAgents, fmt.Sprintf("Agent[ID:%v]", agent.ID))
 			lastErr = err
